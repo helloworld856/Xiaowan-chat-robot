@@ -4,7 +4,7 @@ from threading import BoundedSemaphore, Lock
 
 import pymysql
 
-from app.account_logging import log_event
+from app.logger.account_logging import log_event
 
 
 def _log_pool_error(event: str, error: Exception) -> None:

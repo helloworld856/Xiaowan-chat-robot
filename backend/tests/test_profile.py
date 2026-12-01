@@ -79,7 +79,7 @@ class ProfileHTTPTests(unittest.TestCase):
 
     def test_new_nickname_limit_preserves_existing_nickname_until_edit(self):
         from app.accounts.profile import Profile, ProfileStore
-        from app.system_config import ProfileConfig
+        from app.config.system_config import ProfileConfig
 
         cookie = self.login()
         self.profile.update(1, Profile(nickname='已有昵称'))

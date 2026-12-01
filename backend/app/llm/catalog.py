@@ -1,13 +1,9 @@
 """Default model choices and endpoints configured by the server operator."""
 
-import json
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
-
-from app.config import BACKEND_ROOT
-from app.json_files import strip_json_line_comments
 
 
 ModelMerchant = Literal['deepseek', 'tongyi']
@@ -88,10 +84,24 @@ class ModelCatalog(_CatalogEntry):
 
 
 def default_model_catalog() -> ModelCatalog:
-    # 示例文件提供新安装和旧全局配置缺少 models 时的初始目录。
-    text = (BACKEND_ROOT / 'system_config.example.json').read_text(encoding='utf-8')
-    example = json.loads(strip_json_line_comments(text))
-    return ModelCatalog.model_validate(example['models'])
+    # 提供新安装和旧全局配置缺少 models 时的默认厂商目录。
+    return ModelCatalog(
+        default_provider='deepseek',
+        providers={
+            'deepseek': ProviderCatalog(
+                base_url='https://api.deepseek.com',
+                adapter='openai',
+                default_model='deepseek-v4-flash',
+                models=['deepseek-v4-flash', 'deepseek-v4-pro'],
+            ),
+            'tongyi': ProviderCatalog(
+                base_url='https://dashscope.aliyuncs.com/api/v1',
+                adapter='dashscope',
+                default_model='qwen3-max',
+                models=['qwen3-max', 'qwen-plus', 'qwen-turbo', 'qwen-flash'],
+            ),
+        },
+    )
 
 
 def migration_model_name(entries_with_keys: dict[str, bool], active: str | None,

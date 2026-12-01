@@ -1,32 +1,17 @@
 """Account storage and one-time administrator creation."""
 
 import json
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from threading import RLock
-from typing import Callable, Literal, Protocol
+from typing import Callable, Protocol
 
 import pymysql
 
-from app.json_files import atomic_write_json
+from app.accounts.models import USERNAME_PATTERN, Account, Role, User
+from app.utils.files import atomic_write_json
 
 HASH_ITERATIONS = 600_000
-USERNAME_PATTERN = r'^[a-zA-Z0-9_]{3,32}$'
-Role = Literal['admin', 'user']
-
-
-@dataclass(frozen=True)
-class User:
-    id: int
-    username: str
-    role: Role
-    uses_username_directory: bool = False
-
-
-@dataclass(frozen=True)
-class Account:
-    user: User
-    password_hash: str = field(repr=False)
 
 
 class DuplicateUsername(Exception):
@@ -135,7 +120,7 @@ class SQLAccountStore:
         return User(row[0], row[1], row[2], bool(row[3])) if row is not None else None
 
     def delete(self, account: Account) -> None:
-        from app.database.mysql import delete_user_history
+        from app.database.schema import delete_user_history
 
         user_id = account.user.id
         commit_attempted = False

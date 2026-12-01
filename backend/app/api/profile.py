@@ -3,9 +3,9 @@ from logging import WARNING
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import Field
 
-from app.account_logging import log_event
 from app.accounts.profile import AVATARS, Profile
-from app.system_config import AvatarId
+from app.config.system_config import AvatarId
+from app.logger.account_logging import log_event
 
 router = APIRouter(tags=['profile'])
 

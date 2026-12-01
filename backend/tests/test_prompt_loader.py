@@ -4,7 +4,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import _imports
-from app import prompt_loader
+from app.config import paths
+from app.persona import prompt_loader
 
 
 class PromptLoaderTests(unittest.TestCase):
@@ -23,7 +24,7 @@ class PromptLoaderTests(unittest.TestCase):
                     if content is not None:
                         (prompts / f'{name}.txt').write_bytes(content)
 
-                    with patch.object(prompt_loader, 'PROMPTS_PATH', prompts):
+                    with patch.object(paths, 'PROMPTS_PATH', prompts):
                         with self.assertLogs(prompt_loader.logger, level='INFO') as logs:
                             with self.assertRaises(expected_error):
                                 prompt_loader.load_prompt(name)

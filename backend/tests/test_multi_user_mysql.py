@@ -18,7 +18,7 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
     def make_database(self):
         import pymysql
 
-        from app.database.mysql import open_pool
+        from app.database.schema import open_pool
 
         # 每个用例创建独立测试库，结束时由测试清理。
         database = f'xiaowan_test_{uuid4().hex}'
@@ -42,8 +42,8 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
         from app.accounts.profile import ProfileStore
         from app.accounts.repository import SQLAccountStore
         from app.chat.memory import MemoryManager
-        from app.database.mysql import initialize_schema
-        from app.llm.admin_settings import SettingsStore
+        from app.database.schema import initialize_schema
+        from app.llm.legacy_settings import SettingsStore
 
         pool, _, _ = self.make_database()
         initialize_schema(pool)
@@ -100,7 +100,7 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
 
     def test_compression_summarizes_oldest_rows_outside_the_cache(self):
         from app.chat.memory import MemoryManager, load_history
-        from app.database.mysql import initialize_schema
+        from app.database.schema import initialize_schema
 
         pool, _, _ = self.make_database()
         initialize_schema(pool)
@@ -146,8 +146,8 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
         from app.accounts.auth_service import hash_password
         from app.accounts.profile import ProfileStore
         from app.accounts.repository import SQLAccountStore
-        from app.database.mysql import initialize_schema
-        from app.llm.admin_settings import SettingsStore
+        from app.database.schema import initialize_schema
+        from app.llm.legacy_settings import SettingsStore
 
         pool, _, _ = self.make_database()
         with tempfile.TemporaryDirectory(dir=ROOT / 'tests') as directory:
@@ -168,7 +168,7 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
     def test_existing_account_preferences_migrate_on_first_read(self):
         from app.accounts.repository import SQLAccountStore
         from app.accounts.auth_service import hash_password
-        from app.database.mysql import initialize_schema
+        from app.database.schema import initialize_schema
         from app.accounts.profile import Profile, ProfileStore
         from app.accounts.preferences import Preferences, UserPreferencesStore
         from app.accounts.directory import UserDirectoryStore
@@ -197,13 +197,13 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
         import httpx
 
         from app.llm import factory as model_factory
-        from app.llm.model_catalog import default_model_catalog
+        from app.llm.catalog import default_model_catalog
         from app import application as main
         from app.accounts.auth_service import hash_password
         from app.accounts.repository import SQLAccountStore
-        from app.database.mysql import initialize_schema, open_pool
+        from app.database.schema import initialize_schema, open_pool
         from app.accounts.profile import ProfileStore
-        from app.llm.admin_settings import SettingsStore
+        from app.llm.legacy_settings import SettingsStore
 
         pool, database, db_options = self.make_database()
         with pool.connection() as connection, connection.cursor() as cursor:

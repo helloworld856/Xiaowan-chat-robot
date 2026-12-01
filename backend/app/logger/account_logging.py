@@ -10,11 +10,11 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from threading import Event
 
-from app import config
-from app.accounts.files import (DIRECTORY_MIGRATION_MARKER, UserDataPaths, _private_directory, protect_file,
-                                require_directory, require_file)
-from app.accounts.repository import USERNAME_PATTERN, User
-from app.system_config import LoggingConfig
+from app.accounts.models import USERNAME_PATTERN, User
+from app.accounts.paths import DIRECTORY_MIGRATION_MARKER, UserDataPaths
+from app.config import paths
+from app.config.system_config import LoggingConfig
+from app.utils.files import private_directory, protect_file, require_directory, require_file
 
 
 _DEFAULTS = LoggingConfig()
@@ -28,7 +28,7 @@ def _truncate_existing_log(path: Path) -> None:
         pass
 
 
-def reset_active_logs(system_log: Path, paths: UserDataPaths) -> None:
+def reset_active_logs(system_log: Path, user_paths: UserDataPaths) -> None:
     """清空本轮启动要使用的日志文件，保留轮转归档。"""
     try:
         _truncate_existing_log(system_log)
@@ -36,8 +36,8 @@ def reset_active_logs(system_log: Path, paths: UserDataPaths) -> None:
         logger.warning('无法清空系统日志（%s）', type(error).__name__)
 
     try:
-        require_directory(paths.root)
-        entries = list(paths.root.iterdir())
+        require_directory(user_paths.root)
+        entries = list(user_paths.root.iterdir())
     except FileNotFoundError:
         return
     except OSError as error:
@@ -69,9 +69,9 @@ cancelled_work_log = ContextVar[Event | None]('cancelled_work_log', default=None
 
 
 @contextmanager
-def account_log_context(paths: UserDataPaths | None, user: User | None):
+def account_log_context(user_paths: UserDataPaths | None, user: User | None):
     # 把账号绑定到当前请求，退出时恢复原上下文，避免后续请求串用。
-    token = account_log.set((paths, user) if paths is not None and user is not None else None)
+    token = account_log.set((user_paths, user) if user_paths is not None and user is not None else None)
     try:
         yield
     finally:
@@ -180,13 +180,13 @@ class AccountFileHandler(logging.Handler):
         if context is None:
             self._emit_system(record)
             return
-        paths, user = context
+        user_paths, user = context
         user_id = user.id
-        key = (paths.root, user_id)
+        key = (user_paths.root, user_id)
         try:
             handler = self._personal.get(key)
             if handler is None:
-                path = paths.ensure_log_directory(user_id) / 'app.log'
+                path = user_paths.ensure_log_directory(user_id) / 'app.log'
                 handler = PrivateLogFile(path, **self._options)
                 handler.setFormatter(self.formatter)
                 if len(self._personal) >= self._max_open:
@@ -217,10 +217,10 @@ class AccountFileHandler(logging.Handler):
         if self.console is not None:
             self.console.handle(record)
 
-    def close_accounts(self, paths: UserDataPaths | None = None, user_id: int | None = None) -> None:
+    def close_accounts(self, user_paths: UserDataPaths | None = None, user_id: int | None = None) -> None:
         with self.lock:
             for key in list(self._personal):
-                if (paths is None or key[0] == paths.root) and (user_id is None or key[1] == user_id):
+                if (user_paths is None or key[0] == user_paths.root) and (user_id is None or key[1] == user_id):
                     self._close_personal(self._personal.pop(key))
 
     def close(self):
@@ -239,8 +239,11 @@ def get_logger():
     formatter = logging.Formatter('%(asctime)s %(levelname)s%(account_label)s %(message)s',
                                   datefmt='%Y-%m-%dT%H:%M:%SZ')
     formatter.converter = time.gmtime
-    log_path = config.SYSTEM_LOG_PATH
-    _private_directory(log_path.parent)
+    log_path = paths.SYSTEM_LOG_PATH
+    if log_path.parent == paths.BACKEND_ROOT:
+        require_directory(log_path.parent)
+    else:
+        private_directory(log_path.parent)
     handler = AccountFileHandler(log_path)
     handler.setFormatter(formatter)
     handler.addFilter(AccountLabel())
@@ -248,10 +251,10 @@ def get_logger():
     return logger
 
 
-def close_account_logs(paths: UserDataPaths, user_id: int | None = None) -> None:
+def close_account_logs(user_paths: UserDataPaths, user_id: int | None = None) -> None:
     for handler in logger.handlers:
         if isinstance(handler, AccountFileHandler):
-            handler.close_accounts(paths, user_id)
+            handler.close_accounts(user_paths, user_id)
 
 
 def configure_logging(settings: LoggingConfig) -> None:

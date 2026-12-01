@@ -1,15 +1,16 @@
 import re
 from time import time
 
-from app.account_logging import logger
+from app.chat.errors import ChatNotStarted
 from app.chat.memory import MemoryManager, format_history_dialogue
 from app.chat.progress import ChatCancelled, check_cancelled
 from app.chat.state import AIChatState
-from app.llm.persona import persona
-from app.llm.token_counter import count_tokens
+from app.config.system_config import ChatConfig
 from app.llm.output_parser import model_text, parse_model_json, replace_invalid_unicode, safe_parse_json
-from app.system_config import ChatConfig
-from app.prompt_loader import load_prompt
+from app.llm.token_counter import count_tokens
+from app.logger.account_logging import logger
+from app.persona.loader import persona
+from app.persona.prompt_loader import load_prompt
 
 
 DEFAULT_COMPRESSION_TOKENS = ChatConfig().history_compression_tokens
@@ -59,7 +60,6 @@ def start_node(state: AIChatState, memorier: MemoryManager, agents, *,
         regenerate_round = state.get('regenerate_round')
         if regenerate_round is not None:
             if not memorier.history_cache or memorier.history_cache[-1]['conversation_round'] != regenerate_round:
-                from app.chat.scheduler import ChatNotStarted
                 raise ChatNotStarted(409, '只能重新生成最新一轮对话')
             state['user_input'] = memorier.history_cache[-1]['user']
             state['message'] = {
@@ -92,11 +92,9 @@ def start_node(state: AIChatState, memorier: MemoryManager, agents, *,
 
         logger.info('结点"start_node"执行完成！')
         return state
-    except ChatCancelled:
+    except (ChatCancelled, ChatNotStarted):
         raise
     except Exception as error:
-        if type(error).__name__ == 'ChatNotStarted':
-            raise
         logger.error('start node failed: %s', type(error).__name__)
         raise
 

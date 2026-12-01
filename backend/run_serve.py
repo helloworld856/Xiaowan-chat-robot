@@ -3,11 +3,17 @@ import sys
 
 import uvicorn
 
-from app import config as app_config
-from app.account_logging import (SafeServerErrors, configure_logging, configure_system_console, log_event, logger,
-                                 reset_active_logs)
-from app.accounts.files import UserDataPaths
-from app.system_config import load_system_config
+from app.accounts.paths import UserDataPaths
+from app.config import paths
+from app.config.system_config import load_system_config
+from app.logger.account_logging import (
+    SafeServerErrors,
+    configure_logging,
+    configure_system_console,
+    log_event,
+    logger,
+    reset_active_logs,
+)
 
 
 SERVER_LIFECYCLE_MESSAGES = (
@@ -40,7 +46,7 @@ def main():
     configure_logging(config.logging)
     # 启用清理时，在 Uvicorn 写出启动消息之前处理上次运行的日志。
     if config.logging.clear_on_startup:
-        reset_active_logs(app_config.SYSTEM_LOG_PATH, UserDataPaths())
+        reset_active_logs(paths.SYSTEM_LOG_PATH, UserDataPaths())
     logging.basicConfig(handlers=logger.handlers, level=logging.WARNING, force=True)
     logging.captureWarnings(True)
     logging.getLogger('uvicorn').setLevel(logging.INFO)

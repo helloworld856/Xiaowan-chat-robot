@@ -1,9 +1,9 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, model_serializer
 
-from app.account_logging import logger
+from app.chat.errors import ChatNotStarted
 from app.chat.progress import ChatCancelled
-from app.chat.scheduler import ChatNotStarted
+from app.logger.account_logging import logger
 
 TURN_ID_PATTERN = r'^[A-Za-z0-9_-]{1,64}$'
 

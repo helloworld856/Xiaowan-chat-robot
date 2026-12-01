@@ -7,7 +7,7 @@
 - 根据用户意图和情绪生成角色化回复
 - 管理员和普通账号可分别配置自己的 DeepSeek 或通义模型
 - 保存对话、加载本次运行的历史并自动生成历史摘要
-- 支持默认白、三套彩色主题和晚风夜色深色主题，人设通过 `backend/persona_config/persona.json` 修改
+- 支持默认白、三套彩色主题和晚风夜色深色主题，人设通过 `backend/app/persona/persona.json` 修改
 - 支持消息时间分隔条、单条复制、引用回复、重新生成最新一轮、删除单轮对话，以及发送中途停止并回填草稿
 - 加载失败或超时会显示提示；对话保存失败时仍显示回复并告知未保存
 
@@ -20,18 +20,18 @@
 │   ├── app/
 │   │   ├── main.py                 # 创建应用并托管前端构建产物
 │   │   ├── application.py          # 装配路由、账号服务和启动流程
-│   │   ├── system_config.py         # 全局配置校验和迁移
-│   │   ├── static_assets.py         # 前端静态资源缓存策略
-│   │   ├── api/                    # HTTP 路由与认证中间件
-│   │   ├── accounts/               # 账号、会话、个人资料与偏好
-│   │   ├── chat/                   # 聊天调度、LangGraph 工作流和历史摘要
+│   │   ├── config/                 # 路径常量与全局配置校验/迁移
+│   │   ├── logger/                 # 系统日志与按账号隔离轮转日志
 │   │   ├── database/               # MySQL 连接池和表结构初始化
-│   │   └── llm/                    # 厂商目录、模型配置、连接验证和模型客户端
-│   ├── persona_config/             # 小晚的人设配置
-│   ├── utils/deepseek_tokenizer/    # 本地 Token 计数资源
+│   │   ├── accounts/               # 账号、会话、个人目录、个人资料与偏好
+│   │   ├── persona/                # 角色人设配置与提示词模板
+│   │   ├── tools/                  # 聊天工具规格、实现与注册表
+│   │   ├── llm/                    # 厂商目录、模型配置、连接验证、分词器与 Agent 工厂
+│   │   ├── chat/                   # 聊天调度、LangGraph 工作流和历史摘要
+│   │   ├── api/                    # HTTP 路由、认证中间件和静态资源缓存策略
+│   │   └── utils/                  # 安全文件检查、原子写入与 JSONC 解析工具
 │   ├── tests/                      # 后端测试
-│   ├── .env.example                # 运行环境变量模板
-│   └── system_config.example.json  # 全局配置模板
+│   └── .env.example                # 运行环境变量模板
 ├── frontend/
 │   ├── index.html                  # 前端页面入口
 │   ├── src/main.ts                 # Vue 应用入口
@@ -47,7 +47,7 @@
 └── requirements.txt               # Python 依赖锁，供本地、CI 和部署安装
 ```
 
-实际运行配置 `backend/.env`、`backend/system_config.json`，账号目录 `backend/user_data/`，以及生成的日志 `backend/log_config/` 和前端产物 `frontend/dist/` 由各环境自行维护。部署手册 `docs/DEPLOY.md` 和配置说明 `docs/CONFIG.md` 在本地工作区维护。
+实际运行配置 `backend/.env`、`backend/app/config/system_config.json`，账号目录 `backend/user_data/`，以及生成的系统日志 `backend/app.log` 和前端产物 `frontend/dist/` 由各环境自行维护。部署手册 `docs/DEPLOY.md` 和配置说明 `docs/CONFIG.md` 在本地工作区维护。
 
 ## 环境要求
 
@@ -70,9 +70,9 @@ npm --prefix frontend run build
 
 首次运行需要构建一次：后端启动时会检查 `frontend/dist`，即使使用Vite开发也需要该目录。构建产物不随仓库提交。
 
-首次安装时复制 `backend/system_config.example.json` 为 `backend/system_config.json`，在 `database` 里填写 MySQL 地址、用户名和库名。全局配置支持 `//` 行注释，字段用途、单位和可选值写在对应字段旁。编辑后重启后端生效。复制 `backend/.env.example` 为 `backend/.env` 后，填写 `MYSQL_PASSWORD` 和管理员初始密码。后端启动时会创建数据库和所需表。登录后可在网页设置中保存模型和 API Key。
+首次安装时复制 `backend/.env.example` 为 `backend/.env`，填写 `MYSQL_PASSWORD` 和管理员初始密码。`backend/app/config/system_config.json` 缺失时会在后端首次启动时自动生成（自带默认值与 `//` 中文行注释说明）；如需修改 MySQL 地址、用户名、库名或其他规则，编辑 `backend/app/config/system_config.json` 后重启后端生效。后端启动时会创建数据库和所需表，登录后可在网页设置中保存模型和 API Key。
 
-已有部署升级时，保留原来的 `backend/system_config.json`、`backend/.env` 和 `backend/user_data/`。首次启动会给旧版纯 JSON 全局配置补齐默认项和字段说明。MySQL 密码会迁移到 `.env` 的 `MYSQL_PASSWORD`，并从旧全局配置移除。已经设置的 `MYSQL_PASSWORD` 优先。如果全局配置尚未创建，旧 `.env` 中的并发参数仍可迁入。
+已有部署升级时，保留原来的 `backend/app/config/system_config.json`、`backend/.env` 和 `backend/user_data/`。首次启动会给旧版纯 JSON 全局配置补齐默认项和字段说明。MySQL 密码会迁移到 `.env` 的 `MYSQL_PASSWORD`，并从旧全局配置移除。已经设置的 `MYSQL_PASSWORD` 优先。如果全局配置尚未创建，旧 `.env` 中的并发参数仍可迁入。
 
 如果服务器已有自定义的 `backend/settings.json`，更新前请保留一份本地副本供迁移。这个文件由 Git 忽略，启动时仍可读取。旧管理员模型会迁入 `.env` 的 `ADMIN_PROVIDERS`，新安装从全局配置读取默认模型。
 
@@ -114,7 +114,7 @@ npm --prefix frontend run build
 
 菜单的“个人资料”可以修改昵称和选择六张系统头像，默认使用小猫。注册时创建 `backend/user_data/<用户名>/profile.json`，目录名保留注册时的大小写。纯数字用户名和 Windows 保留设备名的目录加 `~` 前缀，例如 `~123`。后端启动时会把已有账号的数字目录整体改为用户名目录。目标目录已存在时会记录冲突并保留原来的数字目录。头像素材位于 `frontend/public/avatars/system/`。
 
-已认证账号的运行日志写入 `backend/user_data/<账号目录名>/logs/app.log`，以 `[账号 admin]` 这样的用户名标签记录请求结果、每轮聊天的节点执行、回复条数、Token 和耗时。启动、匿名请求、认证审计、全局模型切换和数据库连接池事件写入 `backend/log_config/app.log`。日志使用 UTC 时间，访问记录使用路由模板并省略查询参数。系统级告警和错误也写到标准错误，通过 systemd 启动时可在 `journalctl` 查阅。默认每个文件约 2 MB 时轮转，最多保留三份归档，重启时保留归档。
+已认证账号的运行日志写入 `backend/user_data/<账号目录名>/logs/app.log`，以 `[账号 admin]` 这样的用户名标签记录请求结果、每轮聊天的节点执行、回复条数、Token 和耗时。启动、匿名请求、认证审计、全局模型切换和数据库连接池事件写入 `backend/app.log`。日志使用 UTC 时间，访问记录使用路由模板并省略查询参数。系统级告警和错误也写到标准错误，通过 systemd 启动时可在 `journalctl` 查阅。默认每个文件约 2 MB 时轮转，最多保留三份归档，重启时保留归档。
 
 聊天、历史、人设、模型和设置接口均需要登录。开发环境使用下述 Vite 同源代理，生产使用后端托管前端；跨来源写请求会被拒绝。
 
@@ -132,7 +132,7 @@ cd frontend
 npm run dev
 ```
 
-访问 `http://localhost:5173`。Vite 会将 API 请求代理到 `127.0.0.1:8000`。如果修改了 `backend/system_config.json` 的 `server.port`，请同步更新 `frontend/vite.config.mts` 的代理端口。
+访问 `http://localhost:5173`。Vite 会将 API 请求代理到 `127.0.0.1:8000`。如果修改了 `backend/app/config/system_config.json` 的 `server.port`，请同步更新 `frontend/vite.config.mts` 的代理端口。
 
 如果只想启动一个服务，先构建前端：
 
@@ -144,7 +144,7 @@ python run_serve.py
 
 然后访问 `http://127.0.0.1:8000`。首次打开后，在页面设置中选择模型。
 
-> 默认启动时清空历史对话、摘要和当前日志。需要保留时，可在 `backend/system_config.json` 中分别关闭 `chat.clear_history_on_startup` 和 `logging.clear_on_startup`。
+> 默认启动时清空历史对话、摘要和当前日志。需要保留时，可在 `backend/app/config/system_config.json` 中分别关闭 `chat.clear_history_on_startup` 和 `logging.clear_on_startup`。
 
 后端使用单个 Uvicorn worker。每个账号首次发消息时创建自己的 LangGraph 和记忆管理器，不同账号可并行，同一账号逐轮处理。`system_config.json` 的 `chat.concurrency`、`chat.queue_size` 和 `chat.queue_timeout` 控制最多同时执行数、等待名额和排队秒数，默认分别为 4、8、2。排队失败时可以从原消息重试。
 

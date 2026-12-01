@@ -2,10 +2,10 @@ from fastapi import APIRouter, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.account_logging import logger
+from app.chat.errors import ChatNotStarted
 from app.chat.memory import delete_history_round, load_history
-from app.chat.scheduler import ChatNotStarted
-from app.database.mysql import reset_chat_history
+from app.database.schema import reset_chat_history
+from app.logger.account_logging import logger
 
 
 MAX_HISTORY_MESSAGES = 10_000

@@ -10,10 +10,11 @@ from pathlib import Path
 from threading import Lock
 from typing import Callable
 
-from app.system_config import AuthConfig, PasswordConfig, RateLimitConfig
+from app.config.system_config import AuthConfig, PasswordConfig, RateLimitConfig
 
-from .repository import (HASH_ITERATIONS, USERNAME_PATTERN, Account, AccountDeleteUnknown, AccountStorageError, AccountStore,
-                       LocalAccountStore, PasswordCommitUnknown, ReservedUsername, User, unpack_hash)
+from .models import USERNAME_PATTERN, Account, User
+from .repository import (HASH_ITERATIONS, AccountDeleteUnknown, AccountStorageError, AccountStore,
+                         LocalAccountStore, PasswordCommitUnknown, ReservedUsername, unpack_hash)
 
 COOKIE_NAME = 'xiaowan_session'
 TOKEN_PATTERN = re.compile(r'[a-zA-Z0-9_-]{43}')

@@ -22,15 +22,16 @@ class StartupConfigTests(unittest.TestCase):
         self.root = Path(directory.name)
 
     def test_health_url_uses_server_config_without_migrating_it(self):
-        from app import system_config
+        from app.config import paths
 
-        config_file = self.root / 'system_config.json'
+        config_file = self.root / 'app' / 'config' / 'system_config.json'
+        config_file.parent.mkdir(parents=True, exist_ok=True)
         for host, expected_host in (('127.0.0.1', '127.0.0.1'), ('0.0.0.0', '127.0.0.1'), ('::', '[::1]')):
             original = json.dumps({'server': {'host': host, 'port': 8765}})
             config_file.write_text(original, encoding='utf-8')
             output = io.StringIO()
             with (
-                self.subTest(host=host), patch.object(system_config, 'BACKEND_ROOT', self.root),
+                self.subTest(host=host), patch.object(paths, 'BACKEND_ROOT', self.root),
                 patch.object(sys, 'argv', ['run_serve.py', '--health-url']), redirect_stdout(output),
             ):
                 runpy.run_path(str(ROOT / 'run_serve.py'), run_name='__main__')
@@ -38,36 +39,42 @@ class StartupConfigTests(unittest.TestCase):
                 self.assertEqual(config_file.read_text(encoding='utf-8'), original)
 
     def test_system_log_is_created_on_a_clean_checkout(self):
-        from app.account_logging import get_logger
-        from app import config
+        from app.config import paths
+        from app.logger.account_logging import get_logger
 
-        # 模拟刚检出的项目，系统日志目录尚不存在。
-        log_path = self.root / 'log_config' / 'app.log'
-        app_logger = logging.getLogger('xiaowan')
-        with (patch.object(config, 'SYSTEM_LOG_PATH', log_path),
-              patch.object(app_logger, 'handlers', []),
-              patch.object(app_logger, 'level', app_logger.level),
-              redirect_stderr(io.StringIO())):
-            try:
-                get_logger().warning('first startup')
-                self.assertTrue(log_path.is_file())
-                self.assertIn('first startup', log_path.read_text(encoding='utf-8'))
-            finally:
-                for handler in app_logger.handlers:
-                    handler.close()
+        # 模拟刚检出的项目，系统日志文件（及可选父目录）尚不存在。
+        for log_path in (self.root / 'app.log', self.root / 'logs' / 'app.log'):
+            app_logger = logging.getLogger('xiaowan')
+            with (
+                self.subTest(path=str(log_path.relative_to(self.root))),
+                patch.object(paths, 'BACKEND_ROOT', self.root),
+                patch.object(paths, 'SYSTEM_LOG_PATH', log_path),
+                patch.object(app_logger, 'handlers', []),
+                patch.object(app_logger, 'level', app_logger.level),
+                redirect_stderr(io.StringIO()),
+            ):
+                try:
+                    get_logger().warning('first startup')
+                    self.assertTrue(log_path.is_file())
+                    self.assertIn('first startup', log_path.read_text(encoding='utf-8'))
+                finally:
+                    for handler in app_logger.handlers:
+                        handler.close()
 
     def test_get_logger_does_not_clear_an_existing_log(self):
-        from app import config
+        from app.config import paths
 
         log_path = self.root / 'app.log'
         log_path.write_text('previous startup\n', encoding='utf-8')
         app_logger = logging.getLogger('xiaowan')
         original_level = app_logger.level
         console = io.StringIO()
-        with (patch.object(config, 'SYSTEM_LOG_PATH', log_path), patch.object(app_logger, 'handlers', []),
+        with (patch.object(paths, 'BACKEND_ROOT', self.root),
+              patch.object(paths, 'SYSTEM_LOG_PATH', log_path),
+              patch.object(app_logger, 'handlers', []),
               redirect_stderr(console)):
             try:
-                from app.account_logging import get_logger
+                from app.logger.account_logging import get_logger
 
                 logger = get_logger()
                 logger.warning('current startup')
@@ -88,19 +95,17 @@ import warnings
 from pathlib import Path
 
 import uvicorn
-from app.accounts import files
-from app import config, system_config
+from app.config import paths
 
-config.SYSTEM_LOG_PATH = Path(sys.argv[1])
-files.BACKEND_ROOT = Path(sys.argv[1]).parent
-system_config.BACKEND_ROOT = files.BACKEND_ROOT
+paths.SYSTEM_LOG_PATH = Path(sys.argv[1])
+paths.BACKEND_ROOT = Path(sys.argv[1]).parent
 
 def start_server(app, **options):
     server_config = uvicorn.Config(app, **options)
     assert not server_config.access_log
-    from app.account_logging import account_log_context, logger, request_log_context
-    from app.accounts.files import UserDataPaths
-    from app.accounts.repository import User
+    from app.accounts.models import User
+    from app.accounts.paths import UserDataPaths
+    from app.logger.account_logging import account_log_context, logger, request_log_context
 
     server = logging.getLogger('uvicorn.error')
     server.info('Started server process [%d]', 123)
@@ -117,15 +122,15 @@ def start_server(app, **options):
     logging.getLogger('uvicorn.access').info('%s - "%s %s HTTP/%s" %d',
                                              '127.0.0.1', 'GET', '/version', '1.1', 200)
     warnings.warn('dependency warning')
-    paths = UserDataPaths()
-    with account_log_context(paths, User(1, 'First', 'user')):
+    user_paths = UserDataPaths()
+    with account_log_context(user_paths, User(1, 'First', 'user')):
         logger.info('first account event')
-    with account_log_context(paths, User(2, 'Second', 'user')):
+    with account_log_context(user_paths, User(2, 'Second', 'user')):
         logger.warning('second account event')
 
 uvicorn.run = start_server
 launcher = runpy.run_path('run_serve.py')
-assert config.SYSTEM_LOG_PATH.read_text(encoding='utf-8') == 'previous system run'
+assert paths.SYSTEM_LOG_PATH.read_text(encoding='utf-8') == 'previous system run'
 launcher['main']()
 '''
         log_path = self.root / 'app.log'
@@ -182,17 +187,15 @@ launcher['main']()
             self.assertEqual(token_counter.count_tokens('多条回复\n123 😀'), 11)
 
     def test_persona_requires_string_fields_and_does_not_log_its_prompt(self):
-        from app import config
+        from app.config import paths
+        from app.persona import loader as persona
 
         mock_logger = Mock()
         source = {'name': '小晚', 'avatar': 'xiaowan.png', 'birthday': '2004-10-13',
                   'birthplace': '北京', 'core_persona': 'private persona prompt'}
-        folder = self.root / 'persona_config'
-        folder.mkdir()
-        path = folder / 'persona.json'
-        from app.llm import persona
+        path = self.root / 'persona.json'
 
-        with (patch.object(config, 'BACKEND_ROOT', self.root),
+        with (patch.object(paths, 'PERSONA_FILE_PATH', path),
               patch.object(persona, 'logger', mock_logger)):
             path.write_text(json.dumps(source), encoding='utf-8')
             self.assertIn(source['core_persona'], persona.Persona().FRIEND_PERSONA)
@@ -201,9 +204,9 @@ launcher['main']()
             self.assertEqual(persona.Persona().BOT_NAME, '无名氏')
 
     def test_launcher_reads_the_configured_listener_only_when_started(self):
-        from app import account_logging, config
-        from app.accounts import files
-        from app.system_config import ServerConfig, SystemConfig
+        from app.config import paths
+        from app.config.system_config import ServerConfig, SystemConfig
+        from app.logger import account_logging
 
         settings = Mock(return_value=SystemConfig(server=ServerConfig(port=8123), logging={'clear_on_startup': False}))
         uvicorn = SimpleNamespace(run=Mock())
@@ -211,11 +214,11 @@ launcher['main']()
                 patch('logging.basicConfig'), patch('logging.captureWarnings'), \
                 patch.object(logging.getLogger('uvicorn'), 'setLevel'), \
                 patch.object(logging.getLogger('uvicorn.error'), 'filters', []), \
-                patch('app.account_logging.configure_system_console'), \
-                patch.object(files, 'BACKEND_ROOT', self.root), \
-                patch.object(config, 'SYSTEM_LOG_PATH', self.root / 'app.log'), \
-                patch('app.system_config.load_system_config', settings), \
-                patch('app.account_logging.reset_active_logs') as reset_logs:
+                patch('app.logger.account_logging.configure_system_console'), \
+                patch.object(paths, 'BACKEND_ROOT', self.root), \
+                patch.object(paths, 'SYSTEM_LOG_PATH', self.root / 'app.log'), \
+                patch('app.config.system_config.load_system_config', settings), \
+                patch('app.logger.account_logging.reset_active_logs') as reset_logs:
             launcher = runpy.run_path(str(ROOT / 'run_serve.py'))
             self.assertIs(launcher['logger'], account_logging.logger)
             settings.assert_not_called()

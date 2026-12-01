@@ -3,7 +3,7 @@ from math import isfinite
 
 import requests
 
-from app.account_logging import log_event, logger
+from app.logger.account_logging import log_event, logger
 
 
 MAX_FORECAST_DAYS = 7

@@ -289,7 +289,7 @@ class GraphOutputTests(unittest.TestCase):
 )
 class ConversationGraphTests(unittest.IsolatedAsyncioTestCase):
     async def test_unexpected_model_field_types_do_not_break_following_turn(self):
-        from app.accounts.repository import User
+        from app.accounts.models import User
         from app.chat.scheduler import ChatSessions
 
         folder = tempfile.TemporaryDirectory()
@@ -317,7 +317,7 @@ class ConversationGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first['ai_monologue'], [])
 
     async def test_next_turn_follows_committed_history_after_failed_save(self):
-        from app.accounts.repository import User
+        from app.accounts.models import User
         from app.chat.scheduler import ChatSessions
 
         folder = tempfile.TemporaryDirectory()
@@ -355,7 +355,7 @@ class ConversationGraphTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_next_turn_recovers_summary_after_lost_commit_acknowledgement(self):
-        from app.accounts.repository import User
+        from app.accounts.models import User
         from app.chat.scheduler import ChatSessions
         from app.chat.workflow import create_graph
 
@@ -395,7 +395,7 @@ class ConversationGraphTests(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         pool = SQLitePool(Path(folder.name) / 'graph.sqlite')
-        from app.accounts.repository import User
+        from app.accounts.models import User
 
         first_user = User(1, 'First', 'admin')
         second_user = User(2, 'Second', 'admin')
@@ -450,8 +450,9 @@ class ConversationGraphTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_regenerate_replaces_only_latest_round_and_excludes_old_reply_from_prompt(self):
-        from app.accounts.repository import User
-        from app.chat.scheduler import ChatNotStarted, ChatSessions
+        from app.accounts.models import User
+        from app.chat.errors import ChatNotStarted
+        from app.chat.scheduler import ChatSessions
 
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)

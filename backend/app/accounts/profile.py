@@ -2,9 +2,10 @@
 from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.account_logging import logger
-from app.accounts.files import UserDataPaths, protect_file, read_text, replace_json
-from app.system_config import AvatarId, DefaultsConfig, ProfileConfig
+from app.accounts.paths import UserDataPaths
+from app.config.system_config import AvatarId, DefaultsConfig, ProfileConfig
+from app.logger.account_logging import logger
+from app.utils.files import protect_file, read_text, replace_json
 
 AVATARS = (
     ('cat', '小猫'), ('fox', '狐狸'), ('rabbit', '兔子'),

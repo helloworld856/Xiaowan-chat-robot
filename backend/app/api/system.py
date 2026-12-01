@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from app.config import VERSION
+from app.config.paths import VERSION
 
 router = APIRouter()
 

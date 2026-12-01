@@ -7,10 +7,9 @@ from dotenv import dotenv_values
 from fastapi import FastAPI
 from starlette.concurrency import run_in_threadpool
 
-from app.account_logging import close_account_logs, log_event, logger
 from app.accounts.auth_service import AuthService, hash_password
 from app.accounts.directory import UserDirectoryStore
-from app.accounts.files import UserDataPaths, protect_file
+from app.accounts.paths import UserDataPaths
 from app.accounts.preferences import UserPreferencesStore
 from app.accounts.profile import ProfileStore
 from app.accounts.repository import SQLAccountStore
@@ -20,13 +19,16 @@ from app.api.auth_middleware import AuthenticationMiddleware
 from app.api.profile import router as profile_router
 from app.chat.scheduler import ChatSessions
 from app.chat.workflow import create_graph
-from app.config import SOFTWARE_NAME, VERSION
-from app.database.mysql import initialize_schema, reset_chat_history
+from app.config.paths import SOFTWARE_NAME, VERSION
+from app.config.system_config import ChatConfig, SystemConfig, legacy_environment
+from app.database.schema import initialize_schema, reset_chat_history
 from app.llm.admin_models import AdminModelStore, import_legacy_admin_model
-from app.llm.admin_settings import ModelSettings, settings_store
-from app.llm.configuration import AdminModelRuntime, ModelConfigurationService
-from app.llm.model_catalog import ModelCatalog
-from app.system_config import ChatConfig, SystemConfig, legacy_environment
+from app.llm.catalog import ModelCatalog
+from app.llm.legacy_settings import settings_store
+from app.llm.runtime import AdminModelRuntime, ModelConfigurationService
+from app.llm.schemas import ModelSettings
+from app.logger.account_logging import close_account_logs, log_event, logger
+from app.utils.files import protect_file
 
 
 INITIAL_ADMIN_PASSWORD_MIN_LENGTH = 6

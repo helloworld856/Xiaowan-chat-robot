@@ -1,7 +1,7 @@
 import json
 from logging import WARNING
 
-from app.account_logging import log_event, logger
+from app.logger.account_logging import log_event, logger
 
 
 HISTORY_CACHE_LIMIT = 256
@@ -167,8 +167,8 @@ class MemoryManager:
         return True
 
     def compress_history(self, summary_agent):
-        from app.llm.persona import persona
         from app.llm.output_parser import model_text
+        from app.persona.loader import persona
 
         # 从数据库读取最早的记录，缓存之外的旧对话也会被摘要。
         count = min(len(self.history_cache) // 2, HISTORY_COMPRESSION_BATCH_SIZE)

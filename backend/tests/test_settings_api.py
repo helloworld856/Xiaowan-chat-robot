@@ -12,13 +12,13 @@ from _imports import fixture_admin_auth
 from app.accounts.preferences import Preferences
 from app.api import model, settings
 from app.application import create_app
-from app.llm import configuration, factory
+from app.config.system_config import ModelRuntimeConfig
+from app.llm import factory, runtime as configuration
 from app.llm.admin_models import AdminModelStore
-from app.llm.admin_settings import ModelSettings
-from app.llm.configuration import AdminModelRuntime, ModelConfigurationService
-from app.llm.model_catalog import default_model_catalog
+from app.llm.catalog import default_model_catalog
 from app.llm.personal_models import PersonalModelStore
-from app.system_config import ModelRuntimeConfig
+from app.llm.runtime import AdminModelRuntime, ModelConfigurationService
+from app.llm.schemas import ModelSettings
 from test_auth import request
 
 

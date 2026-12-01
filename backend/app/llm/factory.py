@@ -5,11 +5,11 @@ from os import getenv
 
 import httpx
 from langchain.agents import create_agent
-from app.llm.model_catalog import ModelAdapter
-from app.llm.persona import ANALYSIS_PERSONA, TEXT_COMPRESS_PERSONA, persona
+from app.llm.catalog import ModelAdapter
 from app.llm.public_endpoint import public_http_clients
-from app.account_logging import logger
-from tools_config.registry import CHAT_TOOLS
+from app.logger.account_logging import logger
+from app.persona.loader import ANALYSIS_PERSONA, TEXT_COMPRESS_PERSONA, persona
+from app.tools.registry import CHAT_TOOLS
 
 CHAT_MODEL_TIMEOUT_SECONDS = 45
 

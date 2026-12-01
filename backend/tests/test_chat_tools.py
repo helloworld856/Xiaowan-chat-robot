@@ -7,7 +7,7 @@ import requests
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import ValidationError
 
-from tools_config.registry import CHAT_TOOLS
+from app.tools.registry import CHAT_TOOLS
 
 
 class ChatToolTests(unittest.TestCase):
@@ -37,7 +37,7 @@ class ChatToolTests(unittest.TestCase):
                          ['now', 'add_days', 'days_between', 'convert_timezone'])
 
     def test_registered_time_uses_beijing_timezone_when_omitted(self):
-        with patch('tools_config.time_tool.time.ZoneInfo', return_value=timezone.utc) as zone:
+        with patch('app.tools.time_tool.time.ZoneInfo', return_value=timezone.utc) as zone:
             result = self.tools['get_current_time'].invoke({})
         zone.assert_called_once_with('Asia/Shanghai')
         self.assertRegex(result, r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$')
@@ -52,7 +52,7 @@ class ChatToolTests(unittest.TestCase):
     def test_time_date_difference_defaults_to_today_in_the_requested_zone(self):
         instant = datetime(2024, 1, 1, 17, tzinfo=timezone.utc)
         tool = self.tools['get_current_time']
-        with patch('tools_config.time_tool.time.datetime', wraps=datetime) as clock:
+        with patch('app.tools.time_tool.time.datetime', wraps=datetime) as clock:
             clock.now.side_effect = instant.astimezone
             upcoming = tool.invoke({'operation': 'days_between', 'end_date': '2024-01-05'})
             past = tool.invoke({'operation': 'days_between', 'end_date': '2023-12-31'})
@@ -108,7 +108,7 @@ class ChatToolTests(unittest.TestCase):
         weather = Mock()
         weather.json.return_value = {'current': {'time': '2026-11-20T12:00', 'temperature_2m': 18,
                                                  'relative_humidity_2m': 60}}
-        with patch('tools_config.weather_tool.weather.requests.get', side_effect=[geocoding, weather]) as request:
+        with patch('app.tools.weather_tool.weather.requests.get', side_effect=[geocoding, weather]) as request:
             with self.assertRaises(ValidationError):
                 self.tools['get_weather'].invoke({})
             with self.assertRaises(ValidationError):
@@ -123,7 +123,7 @@ class ChatToolTests(unittest.TestCase):
         for payload, expected in (([], '天气服务暂时不可用，请稍后再试。'),
                                   ({'results': None}, '天气服务暂时不可用，请稍后再试。'),
                                   ({}, '找不到城市：杭州')):
-            with self.subTest(payload=payload), patch('tools_config.weather_tool.weather.requests.get') as request:
+            with self.subTest(payload=payload), patch('app.tools.weather_tool.weather.requests.get') as request:
                 request.return_value.json.return_value = payload
                 self.assertEqual(self.tools['get_weather'].invoke({'city': '杭州'}), expected)
                 request.assert_called_once()
@@ -132,7 +132,7 @@ class ChatToolTests(unittest.TestCase):
         response = requests.Response()
         response.status_code = 403
         error = requests.HTTPError('private weather exception', response=response)
-        with (patch('tools_config.weather_tool.weather.requests.get', side_effect=error),
+        with (patch('app.tools.weather_tool.weather.requests.get', side_effect=error),
               self.assertLogs('xiaowan', level='WARNING') as recorded):
             self.assertEqual(self.tools['get_weather'].invoke({'city': '杭州'}), '天气服务暂时不可用，请稍后再试。')
         self.assertIn('event=tool_failure tool=weather stage=geocoding error=HTTPError http_status=403', recorded.output[0])
@@ -146,7 +146,7 @@ class ChatToolTests(unittest.TestCase):
         for invalid in ({'time': None}, {'temperature_2m': None}, {'relative_humidity_2m': False}):
             conditions = Mock(json=Mock(return_value={'current': {**current, **invalid}}))
             with (self.subTest(invalid=invalid),
-                  patch('tools_config.weather_tool.weather.requests.get', side_effect=[location, conditions]),
+                  patch('app.tools.weather_tool.weather.requests.get', side_effect=[location, conditions]),
                   self.assertLogs('xiaowan', level='WARNING')):
                 self.assertEqual(self.tools['get_weather'].invoke({'city': '杭州'}), '天气服务暂时不可用，请稍后再试。')
 
@@ -157,7 +157,7 @@ class ChatToolTests(unittest.TestCase):
         conditions = Mock(json=Mock(return_value={'current': {
             'time': '2026-11-20T12:00', 'temperature_2m': 18, 'relative_humidity_2m': 60,
         }}))
-        with patch('tools_config.weather_tool.weather.requests.get', side_effect=[location, conditions]):
+        with patch('app.tools.weather_tool.weather.requests.get', side_effect=[location, conditions]):
             result = self.tools['get_weather'].invoke({'city': '杭州'})
         self.assertTrue(result.startswith('地点：杭州；'))
 
@@ -171,7 +171,7 @@ class ChatToolTests(unittest.TestCase):
             'time': '2026-11-20T12:00', 'temperature_2m': 18, 'relative_humidity_2m': 60,
             'apparent_temperature': 16.5, 'weather_code': 61, 'wind_speed_10m': 12.3, 'precipitation': 0.4,
         }}))
-        with patch('tools_config.weather_tool.weather.requests.get',
+        with patch('app.tools.weather_tool.weather.requests.get',
                    side_effect=[self._location(), conditions]) as request:
             result = self.tools['get_weather'].invoke({'city': '杭州'})
         for expected in ('天气：小雨', '体感：16.5°C', '风速：12.3 km/h', '当前降水：0.4 mm'):
@@ -188,7 +188,7 @@ class ChatToolTests(unittest.TestCase):
                 'precipitation_probability_max': [5, None],
             },
         }))
-        with patch('tools_config.weather_tool.weather.requests.get',
+        with patch('app.tools.weather_tool.weather.requests.get',
                    side_effect=[self._location(), conditions]) as request:
             result = self.tools['get_weather'].invoke({'city': '杭州', 'days': 2})
         params = request.call_args_list[1].kwargs['params']
@@ -198,7 +198,7 @@ class ChatToolTests(unittest.TestCase):
         self.assertNotIn('None', result)
 
     def test_weather_rejects_out_of_range_days_and_short_forecasts(self):
-        with patch('tools_config.weather_tool.weather.requests.get') as request:
+        with patch('app.tools.weather_tool.weather.requests.get') as request:
             self.assertIn('0 到 7', self.tools['get_weather'].invoke({'city': '杭州', 'days': 8}))
             request.assert_not_called()
         short = Mock(json=Mock(return_value={
@@ -206,7 +206,7 @@ class ChatToolTests(unittest.TestCase):
             'daily': {'time': ['2026-11-20'], 'weather_code': [0], 'temperature_2m_max': [20],
                       'temperature_2m_min': [11]},
         }))
-        with (patch('tools_config.weather_tool.weather.requests.get', side_effect=[self._location(), short]),
+        with (patch('app.tools.weather_tool.weather.requests.get', side_effect=[self._location(), short]),
               self.assertLogs('xiaowan', level='WARNING')):
             self.assertEqual(self.tools['get_weather'].invoke({'city': '杭州', 'days': 3}),
                              '天气服务暂时不可用，请稍后再试。')

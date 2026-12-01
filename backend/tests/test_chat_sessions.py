@@ -7,7 +7,7 @@ from unittest.mock import patch
 from _imports import BACKEND_ROOT as ROOT
 
 
-from app.accounts.repository import User
+from app.accounts.models import User
 
 FIRST_USER = User(1, 'First', 'admin')
 SECOND_USER = User(2, 'Second', 'admin')
@@ -44,7 +44,7 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
 
     # 测试调用方取消后，实际处理线程仍保有账号执行权。
     async def test_cancellation_keeps_account_busy_until_worker_finishes(self):
-        from app.chat.scheduler import ChatNotStarted
+        from app.chat.errors import ChatNotStarted
         entered = threading.Event()
         calls = []
 
@@ -76,7 +76,7 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(calls, ['first', 'next'])
 
     async def test_maintenance_discards_cached_runtime_and_blocks_new_turns_for_the_account(self):
-        from app.chat.scheduler import ChatNotStarted
+        from app.chat.errors import ChatNotStarted
 
         runtimes = []
 
@@ -95,7 +95,8 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(runtimes, [None, None, None])
 
     async def test_global_and_account_queue_limits(self):
-        from app.chat.scheduler import ChatNotStarted, ChatSessions
+        from app.chat.errors import ChatNotStarted
+        from app.chat.scheduler import ChatSessions
         self.sessions = ChatSessions(None, max_running=1, max_waiting=1, wait_timeout=1)
         entered = threading.Event()
 
@@ -125,7 +126,8 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await waiting, 'second')
 
     async def test_waiting_turn_is_rejected_if_it_gets_a_slot_after_deadline(self):
-        from app.chat.scheduler import ChatNotStarted, ChatSessions
+        from app.chat.errors import ChatNotStarted
+        from app.chat.scheduler import ChatSessions
         self.sessions = ChatSessions(None, max_running=1, wait_timeout=1)
         self.addAsyncCleanup(self.sessions.drain)
         entered = threading.Event()
@@ -159,7 +161,7 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(calls, ['first', 'next'])
 
     async def test_shutdown_finishes_an_admitted_turn_and_rejects_new_turns(self):
-        from app.chat.scheduler import ChatNotStarted
+        from app.chat.errors import ChatNotStarted
         entered = threading.Event()
 
         def run(self_, entry, user, text):
@@ -217,7 +219,7 @@ class ChatRequestTests(unittest.IsolatedAsyncioTestCase):
         from fastapi import FastAPI
         from httpx import ASGITransport, AsyncClient
         from app.api.chat import router
-        from app.system_config import SystemConfig
+        from app.config.system_config import SystemConfig
 
         calls = []
 
@@ -257,7 +259,7 @@ class ChatRequestTests(unittest.IsolatedAsyncioTestCase):
         from app.api.history import router as history_router
         from app.chat.progress import check_cancelled
         from app.chat.scheduler import ChatSessions
-        from app.system_config import SystemConfig
+        from app.config.system_config import SystemConfig
 
         sessions = ChatSessions(None, max_running=2, max_waiting=2, wait_timeout=1.0)
         self.addAsyncCleanup(sessions.drain)

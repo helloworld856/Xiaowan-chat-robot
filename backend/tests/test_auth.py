@@ -87,7 +87,7 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(self.service.get_user(token).username, 'admin')
 
     def test_configured_rate_limits_apply_per_client_and_expire(self):
-        from app.system_config import AuthConfig
+        from app.config.system_config import AuthConfig
 
         config = AuthConfig(rate_limit={
             'login_attempts': 1, 'registration_attempts': 2, 'window_seconds': 7, 'max_clients': 1,
@@ -266,7 +266,7 @@ class AuthHTTPTests(unittest.TestCase):
 
     def test_configured_session_lifetime_applies_to_cookie_and_server(self):
         from app.application import create_app
-        from app.system_config import AuthConfig
+        from app.config.system_config import AuthConfig
 
         service = fixture_admin_auth(clock=lambda: self.now, config=AuthConfig(session_ttl_seconds=7))
         self.app = create_app('test', auth_service=service)
@@ -280,7 +280,7 @@ class AuthHTTPTests(unittest.TestCase):
 
     def test_session_exposes_only_the_configured_form_limits(self):
         from app.application import create_app
-        from app.system_config import AuthConfig, SystemConfig
+        from app.config.system_config import AuthConfig, SystemConfig
 
         auth = AuthConfig(password={'min_length': 8, 'max_length': 20})
         config = SystemConfig(profile={'max_nickname_chars': 12}, chat={'max_message_chars': 80})
@@ -294,7 +294,7 @@ class AuthHTTPTests(unittest.TestCase):
 
     def test_configured_password_policy_applies_when_setting_a_password(self):
         from app.application import create_app
-        from app.system_config import AuthConfig
+        from app.config.system_config import AuthConfig
 
         service = fixture_admin_auth(config=AuthConfig(password={'min_length': 8, 'max_length': 20}))
         self.app = create_app('test', auth_service=service)

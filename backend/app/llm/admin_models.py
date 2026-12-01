@@ -9,10 +9,15 @@ from threading import RLock
 from dotenv.parser import parse_stream
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter, ValidationError
 
-from app.accounts.files import protect_file, read_text
-from app.json_files import atomic_write_text, backup_provider_migration, dotenv_assignment
-from app.llm.admin_settings import ApiKey, ModelSettings
-from app.llm.model_catalog import BaseURL, ModelCatalog, ModelMerchant, default_model_catalog, migration_model_name
+from app.llm.catalog import BaseURL, ModelCatalog, ModelMerchant, default_model_catalog, migration_model_name
+from app.llm.schemas import ApiKey, ModelSettings
+from app.utils.files import (
+    atomic_write_text,
+    backup_provider_migration,
+    dotenv_assignment,
+    protect_file,
+    read_text,
+)
 
 
 _PROVIDER_KEYS = {'deepseek': 'DEEPSEEK_API_KEY', 'tongyi': 'TONGYI_API_KEY'}

@@ -6,7 +6,7 @@ import _imports
 from httpx import ASGITransport, AsyncClient
 from starlette.applications import Starlette
 
-from app.static_assets import SiteStaticFiles
+from app.api.static_files import SiteStaticFiles
 
 
 class StaticAssetsTests(unittest.IsolatedAsyncioTestCase):

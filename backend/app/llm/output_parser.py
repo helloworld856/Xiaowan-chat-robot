@@ -7,7 +7,7 @@ from copy import deepcopy
 from io import StringIO
 from typing import Optional
 
-from app.account_logging import logger
+from app.logger.account_logging import logger
 
 
 def replace_invalid_unicode(text: str) -> str:

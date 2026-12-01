@@ -10,14 +10,14 @@ from time import monotonic
 from langchain_core.runnables import Runnable
 from pydantic import BaseModel, SecretStr
 
-from app.account_logging import discard_logs_after, log_event, logger
+from app.config.system_config import ModelRuntimeConfig
 from app.llm import factory
 from app.llm.admin_models import AdminModelFile, AdminModelStore
-from app.llm.admin_settings import ModelSettings
-from app.llm.model_catalog import ModelEndpoint
+from app.llm.catalog import ModelEndpoint
 from app.llm.personal_models import PersonalModel, PersonalModelAddressChange, PersonalModelStore
 from app.llm.public_endpoint import PublicEndpointError
-from app.system_config import ModelRuntimeConfig
+from app.llm.schemas import ModelSettings
+from app.logger.account_logging import discard_logs_after, log_event, logger
 
 
 VALIDATION_TIMEOUT_SECONDS = 20

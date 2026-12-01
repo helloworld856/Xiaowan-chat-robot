@@ -52,8 +52,8 @@ class ModelSettingsTests(unittest.TestCase):
         self.assertEqual(json.loads(result['messages'][-1].content), {'reply': ['测试回复']})
 
     def test_admin_model_switch_leaves_other_runtime_and_existing_snapshot_unchanged(self):
-        from app.llm.admin_settings import ModelSettings
-        from app.llm.configuration import AdminModelRuntime
+        from app.llm.schemas import ModelSettings
+        from app.llm.runtime import AdminModelRuntime
 
         active = AdminModelRuntime()
         other = AdminModelRuntime()

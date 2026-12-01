@@ -51,7 +51,7 @@ IFS= read -r python < "$python_file"
 [[ $python == /* && -x $python ]] || fail '配置的 Conda Python 路径无效。'
 
 # 这些跟踪文件可能含服务器自己的设置。仅在远程也修改该文件时阻止更新。
-server_config=(backend/settings.json backend/persona_config/persona.json
+server_config=(backend/settings.json backend/app/persona/persona.json
     backend/auth_config/admin.json backend/auth_config/profile.json)
 exclude_config=()
 for file in "${server_config[@]}"; do

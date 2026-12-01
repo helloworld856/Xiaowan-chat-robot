@@ -3,9 +3,9 @@ from time import perf_counter
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import StateGraph, END
-from app.account_logging import logger
 from app.chat.memory import MemoryManager
 from app.chat.state import AIChatState
+from app.logger.account_logging import logger
 
 from .nodes import DEFAULT_COMPRESSION_TOKENS, start_node, end_node, analysis, generate
 

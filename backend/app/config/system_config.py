@@ -10,11 +10,17 @@ from typing import Literal
 from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
-from app.accounts.files import protect_file, read_text
-from app.config import BACKEND_ROOT
-from app.json_files import (atomic_write_text, backup_provider_migration, dotenv_assignment,
-                            remove_json_section_field, strip_json_line_comments)
-from app.llm.model_catalog import ModelCatalog, default_model_catalog
+from app.config import paths
+from app.llm.catalog import ModelCatalog, default_model_catalog
+from app.utils.files import (
+    atomic_write_text,
+    backup_provider_migration,
+    dotenv_assignment,
+    protect_file,
+    read_text,
+    remove_json_section_field,
+    strip_json_line_comments,
+)
 
 MAX_PASSWORD_INPUT_LENGTH = 256
 
@@ -176,12 +182,18 @@ def format_system_config(settings: SystemConfig) -> str:
 
 
 def _write_system_config(path: Path, settings: SystemConfig, *, replace: bool) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, format_system_config(settings), replace=replace)
 
 
+def system_config_path(root: Path | None = None) -> Path:
+    base = root if root is not None else paths.BACKEND_ROOT
+    return base / 'app' / 'config' / 'system_config.json'
+
+
 def load_system_config(root: Path | None = None, *, migrate: bool = False) -> SystemConfig:
-    root = root if root is not None else BACKEND_ROOT
-    path = root / 'system_config.json'
+    root = root if root is not None else paths.BACKEND_ROOT
+    path = system_config_path(root)
     try:
         if migrate:
             protect_file(path)

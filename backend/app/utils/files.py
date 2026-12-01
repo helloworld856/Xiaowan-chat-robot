@@ -1,14 +1,64 @@
-"""Atomic writes shared by file-backed stores."""
+"""Safe file primitives, permission guards, atomic writes, and JSONC helpers."""
 
 import json
 import os
 import re
+import stat
 import tempfile
 from pathlib import Path
 
 
 _JSON_STRING_OR_COMMENT = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\r\n]*')
 _JSON_TOKEN = re.compile(r'\S')
+
+
+def require_directory(path: Path) -> None:
+    details = path.lstat()
+    if (not stat.S_ISDIR(details.st_mode)
+            or getattr(details, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise OSError(f'账号数据路径不是目录: {path.name}')
+
+
+# 使用 lstat 检查路径自身，拒绝符号链接或非普通文件。
+def require_file(path: Path) -> None:
+    require_directory(path.parent)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise OSError(f'账号数据路径不是普通文件: {path.name}')
+
+
+def _restrict(path: Path, mode: int) -> None:
+    if os.name == 'posix' and stat.S_IMODE(path.lstat().st_mode) != mode:
+        path.chmod(mode)
+
+
+def private_directory(path: Path) -> None:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    require_directory(path)
+    _restrict(path, 0o700)
+
+
+def protect_file(path: Path) -> bool:
+    """Restrict an existing regular file and report whether it exists."""
+    try:
+        require_file(path)
+    except FileNotFoundError:
+        return False
+    _restrict(path, 0o600)
+    return True
+
+
+def read_text(path: Path) -> str:
+    require_file(path)
+    return path.read_text(encoding='utf-8')
+
+
+def sync_directory(path: Path) -> None:
+    if os.name == 'posix':
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
 
 def strip_json_line_comments(text: str) -> str:
@@ -64,17 +114,6 @@ def dotenv_assignment(name: str, value: str) -> str:
     return f"{name}='{quoted}'\n"
 
 
-def atomic_write_json(path: Path, value: object, *, replace: bool = True) -> None:
-    atomic_write_text(path, json.dumps(value, ensure_ascii=False, indent=2) + '\n', replace=replace)
-
-
-def backup_provider_migration(path: Path, text: str) -> None:
-    try:
-        atomic_write_text(path.with_name(path.name + '.before-provider.bak'), text, replace=False)
-    except FileExistsError:
-        pass  # 重试时保留首次迁移前的版本。
-
-
 def atomic_write_text(path: Path, text: str, *, replace: bool = True) -> None:
     temporary = None
     try:
@@ -95,3 +134,19 @@ def atomic_write_text(path: Path, text: str, *, replace: bool = True) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def atomic_write_json(path: Path, value: object, *, replace: bool = True) -> None:
+    atomic_write_text(path, json.dumps(value, ensure_ascii=False, indent=2) + '\n', replace=replace)
+
+
+def replace_json(path: Path, value) -> None:
+    require_directory(path.parent)
+    atomic_write_json(path, value)
+
+
+def backup_provider_migration(path: Path, text: str) -> None:
+    try:
+        atomic_write_text(path.with_name(path.name + '.before-provider.bak'), text, replace=False)
+    except FileExistsError:
+        pass  # 重试时保留首次迁移前的版本。

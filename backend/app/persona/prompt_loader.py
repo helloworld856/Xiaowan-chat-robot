@@ -2,12 +2,12 @@
 
 from string import Template
 
-from app.account_logging import logger
-from app.config import PROMPTS_PATH
+from app.config import paths
+from app.logger.account_logging import logger
 
 
 def load_prompt(name: str, **kwargs) -> str:
-    path = PROMPTS_PATH / f'{name}.txt'
+    path = paths.PROMPTS_PATH / f'{name}.txt'
     try:
         template = Template(path.read_text(encoding='utf-8'))
         prompt = template.substitute(**kwargs)

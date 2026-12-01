@@ -1,6 +1,6 @@
 import urllib.parse
 from fastapi import APIRouter, Request
-from app.llm.persona import persona
+from app.persona.loader import persona
 
 router = APIRouter()
 

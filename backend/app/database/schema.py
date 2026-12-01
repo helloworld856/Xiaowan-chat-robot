@@ -3,7 +3,7 @@ import re
 
 import pymysql
 
-from app.system_config import DatabaseConfig, load_system_config
+from app.config.system_config import DatabaseConfig, load_system_config
 from .pool import ConnectionPool
 
 

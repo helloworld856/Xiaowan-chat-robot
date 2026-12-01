@@ -3,8 +3,8 @@ from functools import wraps
 from langchain_core.tools import StructuredTool
 from pydantic import ValidationError, validate_call
 
-from app.account_logging import log_event
 from app.chat.progress import check_cancelled
+from app.logger.account_logging import log_event
 
 from .time_tool.time import get_current_time
 from .time_tool.time_spec import CURRENT_TIME_SPEC

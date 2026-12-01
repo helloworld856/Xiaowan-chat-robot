@@ -11,8 +11,8 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 
 from app.accounts.auth_service import AuthService, COOKIE_NAME
-from app.account_logging import account_log, account_log_context, log_event, logger, request_log_context
-from app.accounts.files import UserDataPaths
+from app.accounts.paths import UserDataPaths
+from app.logger.account_logging import account_log, account_log_context, log_event, logger, request_log_context
 
 
 PAGE_CONTENT_SECURITY_POLICY = (

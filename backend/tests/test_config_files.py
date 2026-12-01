@@ -34,8 +34,8 @@ class ConfigFileTests(unittest.TestCase):
         from app.accounts.profile import ProfileStore
         from app.accounts.repository import User
         from app.application import build_application
-        from app.llm.admin_settings import SettingsStore
-        from app.system_config import SystemConfig
+        from app.llm.legacy_settings import SettingsStore
+        from app.config.system_config import SystemConfig
 
         password = 'a ${UNEXPANDED}'
         env_file = self.root / '.env'
@@ -63,8 +63,8 @@ class ConfigFileTests(unittest.TestCase):
         from app.accounts.profile import ProfileStore
         from app.accounts.repository import Account, User
         from app.application import build_application
-        from app.llm.admin_settings import SettingsStore
-        from app.system_config import SystemConfig
+        from app.llm.legacy_settings import SettingsStore
+        from app.config.system_config import SystemConfig
 
         admin = User(12, 'admin', 'admin')
         config = SystemConfig(chat={'clear_history_on_startup': False})
@@ -97,9 +97,10 @@ class ConfigFileTests(unittest.TestCase):
                     store.initialize_admin.assert_not_called()
 
     def test_older_global_config_is_extended_with_comments_and_keeps_existing_values(self):
-        from app.system_config import load_system_config
+        from app.config.system_config import load_system_config
 
-        path = self.root / 'system_config.json'
+        path = self.root / 'app' / 'config' / 'system_config.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"database":{"password":"p//w"},"chat":{"queue_size":19}}', encoding='utf-8')
         loaded = load_system_config(self.root, migrate=True)
         self.assertEqual(loaded.database.password.get_secret_value(), 'p//w')
@@ -112,12 +113,11 @@ class ConfigFileTests(unittest.TestCase):
         self.assertIn("MYSQL_PASSWORD='p//w'", (self.root / '.env').read_text(encoding='utf-8'))
 
     def test_system_catalog_migrates_to_lists_and_backs_up_old_address_overrides(self):
-        from app.json_files import strip_json_line_comments
-        from app.system_config import load_system_config
+        from app.config.system_config import SystemConfig, load_system_config
 
-        path = self.root / 'system_config.json'
-        text = (_imports.BACKEND_ROOT / 'system_config.example.json').read_text(encoding='utf-8')
-        data = json.loads(strip_json_line_comments(text))
+        path = self.root / 'app' / 'config' / 'system_config.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = SystemConfig().model_dump(mode='json')
         data['models']['providers']['deepseek']['models'] = {
             'deepseek-v4-flash': {'base_url': 'https://old-model.example/v1'}, 'deepseek-v4-pro': {},
         }
@@ -129,18 +129,20 @@ class ConfigFileTests(unittest.TestCase):
         self.assertTrue(path.with_name('system_config.json.before-provider.bak').exists())
 
     def test_commented_config_preserves_operator_notes_on_restarts(self):
-        from app.system_config import load_system_config
+        from app.config.system_config import load_system_config
 
-        path = self.root / 'system_config.json'
+        path = self.root / 'app' / 'config' / 'system_config.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
         text = '{\n // 用户自己记的说明\n "chat": {"clear_history_on_startup": false}\n}\n'
         path.write_text(text, encoding='utf-8')
         self.assertFalse(load_system_config(self.root, migrate=True).chat.clear_history_on_startup)
         self.assertEqual(path.read_text(encoding='utf-8'), text)
 
     def test_password_migration_preserves_comments_and_special_characters(self):
-        from app.system_config import load_system_config
+        from app.config.system_config import load_system_config
 
-        path = self.root / 'system_config.json'
+        path = self.root / 'app' / 'config' / 'system_config.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
         password = "p'\\#${LITERAL}//word"
         path.write_text(
             '{\n // operator note\n "database": {"host":"database.example","password":'
@@ -158,9 +160,10 @@ class ConfigFileTests(unittest.TestCase):
         self.assertNotIn('"password"', path.read_text(encoding='utf-8'))
 
     def test_env_password_overrides_a_legacy_json_password(self):
-        from app.system_config import load_system_config
+        from app.config.system_config import load_system_config
 
-        path = self.root / 'system_config.json'
+        path = self.root / 'app' / 'config' / 'system_config.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"database":{"password":"old-test-password"}}', encoding='utf-8')
         env = self.root / '.env'
         existing = "MYSQL_PASSWORD='test-configured-password'\n"
@@ -171,12 +174,13 @@ class ConfigFileTests(unittest.TestCase):
         self.assertNotIn('old-test-password', path.read_text(encoding='utf-8'))
 
     def test_failed_env_write_keeps_the_legacy_config_for_retry(self):
-        from app.system_config import load_system_config
+        from app.config.system_config import load_system_config
 
-        path = self.root / 'system_config.json'
+        path = self.root / 'app' / 'config' / 'system_config.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
         original = '{"database":{"password":"test-password"}}'
         path.write_text(original, encoding='utf-8')
-        with patch('app.system_config.atomic_write_text', side_effect=OSError('write failed')):
+        with patch('app.config.system_config.atomic_write_text', side_effect=OSError('write failed')):
             with self.assertRaisesRegex(ValueError, r'backend/\.env'):
                 load_system_config(self.root, migrate=True)
         self.assertEqual(path.read_text(encoding='utf-8'), original)
@@ -239,13 +243,13 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(json.loads(backup.read_text(encoding='utf-8')), old)
 
     def test_system_config_migrates_legacy_values_once_and_uses_json_afterward(self):
-        from app.json_files import strip_json_line_comments
-        from app.system_config import load_system_config
+        from app.utils.files import strip_json_line_comments
+        from app.config.system_config import load_system_config
 
         legacy = self.root / '.env'
         legacy.write_text('PASSWORD=old-password\nXIAOWAN_CHAT_QUEUE_SIZE=15\n', encoding='utf-8')
         with patch.dict('os.environ', {}, clear=True):
-            path = self.root / 'system_config.json'
+            path = self.root / 'app' / 'config' / 'system_config.json'
             self.assertEqual(load_system_config(self.root).chat.queue_size, 15)
             self.assertFalse(path.exists())
             config = load_system_config(self.root, migrate=True)
@@ -263,9 +267,10 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(reloaded.server.port, 8123)
 
     def test_invalid_system_config_reports_filename_without_credentials(self):
-        from app.system_config import load_system_config
+        from app.config.system_config import load_system_config
 
-        path = self.root / 'system_config.json'
+        path = self.root / 'app' / 'config' / 'system_config.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text('{"database":{"password":"private-test-value"},"chat":{"queue_size":0}}', encoding='utf-8')
         with self.assertRaisesRegex(ValueError, r'system_config\.json') as error:
             load_system_config(self.root, migrate=True)
@@ -274,7 +279,7 @@ class ConfigFileTests(unittest.TestCase):
     def test_admin_import_preserves_other_env_entries_and_runs_once(self):
         from dotenv import dotenv_values
         from app.llm.admin_models import AdminModelStore, import_legacy_admin_model
-        from app.llm.admin_settings import ModelSettings
+        from app.llm.schemas import ModelSettings
 
         path = self.root / '.env'
         path.write_text('# keep this\nPASSWORD=old-db-password\nDEFAULT_MODEL_MERCHANT=tongyi\n'
@@ -298,7 +303,7 @@ class ConfigFileTests(unittest.TestCase):
 
     def test_admin_json_migration_prefers_its_model_and_keeps_other_provider_keys(self):
         from app.llm.admin_models import AdminModelStore, import_legacy_admin_model
-        from app.llm.admin_settings import ModelSettings
+        from app.llm.schemas import ModelSettings
 
         previous = self.root / 'model.json'
         model = {'model_merchant': 'tongyi', 'model_name': 'saved-model', 'base_url': 'https://example.test/v1'}
@@ -362,12 +367,12 @@ class ConfigFileTests(unittest.TestCase):
 
     def test_database_pool_uses_system_config(self):
         from pydantic import SecretStr
-        from app.database.mysql import open_pool
-        from app.system_config import DatabaseConfig
+        from app.database.schema import open_pool
+        from app.config.system_config import DatabaseConfig
 
         database = DatabaseConfig(host='db.internal', port=3307, user='app', password=SecretStr('test-password'),
                                   name='AppDatabase')
-        with patch('app.database.mysql.pymysql.connect') as connect:
+        with patch('app.database.schema.pymysql.connect') as connect:
             pool = open_pool(config=database)
             try:
                 with pool.connection():
@@ -382,8 +387,8 @@ class ConfigFileTests(unittest.TestCase):
         from app.accounts.profile import ProfileStore
         from app.accounts.repository import User
         from app.application import build_application
-        from app.llm.admin_settings import SettingsStore
-        from app.system_config import ChatConfig
+        from app.llm.legacy_settings import SettingsStore
+        from app.config.system_config import ChatConfig
 
         legacy = self.root / 'auth_config'
         legacy.mkdir()
@@ -417,9 +422,9 @@ class ConfigFileTests(unittest.TestCase):
         from app.accounts.profile import ProfileStore
         from app.accounts.repository import User
         from app.application import build_application
-        from app.llm.admin_settings import SettingsStore
-        from app.llm.model_catalog import default_model_catalog
-        from app.system_config import SystemConfig
+        from app.llm.legacy_settings import SettingsStore
+        from app.llm.catalog import default_model_catalog
+        from app.config.system_config import SystemConfig
 
         legacy = self.root / 'auth_config'
         legacy.mkdir()

@@ -9,7 +9,7 @@ from _imports import BACKEND_ROOT as _BACKEND_ROOT
 
 class SettingsTests(unittest.TestCase):
     def setUp(self):
-        from app.llm.admin_settings import SettingsStore
+        from app.llm.legacy_settings import SettingsStore
         self.temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent)
         self.addCleanup(self.temp.cleanup)
         self.path = Path(self.temp.name) / 'settings.json'
@@ -18,7 +18,7 @@ class SettingsTests(unittest.TestCase):
     def test_round_trip_persists_model_and_key_in_env(self):
         from pydantic import SecretStr
         from app.llm.admin_models import AdminModelStore
-        from app.llm.admin_settings import ModelSettings
+        from app.llm.schemas import ModelSettings
 
         store = AdminModelStore(self.path.parent / '.env')
         selected = ModelSettings(model_merchant='deepseek', model_name='MyModel-V2', base_url='https://example.com/v1/')
@@ -31,7 +31,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_bad_input_is_rejected(self):
         from pydantic import ValidationError
-        from app.llm.admin_settings import ModelSettings
+        from app.llm.schemas import ModelSettings
         from app.accounts.preferences import Preferences
         for address in ['file:///secret', 'https://user:password@example.com/v1', 'https://example.com/?key=secret']:
             with self.subTest(address=address), self.assertRaises(ValidationError):
@@ -48,7 +48,7 @@ class SettingsTests(unittest.TestCase):
     def test_failed_write_keeps_previous_config(self):
         from pydantic import SecretStr
         from app.llm.admin_models import AdminModelStore
-        from app.llm.admin_settings import ModelSettings
+        from app.llm.schemas import ModelSettings
         store = AdminModelStore(self.path.parent / '.env')
         key = SecretStr('test-key')
         store.update_model(ModelSettings(model_merchant='deepseek', model_name='Previous'), key, replace_key=True)
@@ -56,7 +56,7 @@ class SettingsTests(unittest.TestCase):
         # 故意让替换失败，核对旧配置字节完整且没有临时文件。
         original = path.read_bytes()
         replacement = ModelSettings(model_merchant='deepseek', model_name='Replacement')
-        with patch('app.json_files.os.replace', side_effect=OSError('write failed')):
+        with patch('app.utils.files.os.replace', side_effect=OSError('write failed')):
             with self.assertRaises(OSError):
                 store.update_model(replacement, key, replace_key=True)
         self.assertEqual(path.read_bytes(), original)

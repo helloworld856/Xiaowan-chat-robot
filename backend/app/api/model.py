@@ -1,9 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.account_logging import log_event
-from app.llm.admin_settings import ApiKey, ModelSettings
-from app.llm.configuration import ModelConfigResponse
 from app.llm.personal_models import PersonalModel
+from app.llm.runtime import ModelConfigResponse
+from app.llm.schemas import ApiKey, ModelSettings
+from app.logger.account_logging import log_event
 
 from .credential_route import CredentialRoute
 

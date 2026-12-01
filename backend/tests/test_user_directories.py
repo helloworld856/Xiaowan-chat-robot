@@ -14,14 +14,14 @@ from unittest.mock import Mock, patch
 
 from _imports import BACKEND_ROOT as ROOT
 
-from app.accounts.repository import Account, AccountDeleteUnknown, AccountStorageError, User
-from app.account_logging import account_log_context, discard_logs_after
-from app.account_logging import AccountFileHandler, AccountLabel
-from app.llm.personal_models import PersonalModel
-from app.accounts.profile import Profile, ProfileStore
-from app.accounts.preferences import Preferences
 from app.accounts.directory import UserDirectoryStore
-from app.system_config import DefaultsConfig, LoggingConfig
+from app.accounts.models import Account, User
+from app.accounts.preferences import Preferences
+from app.accounts.profile import Profile, ProfileStore
+from app.accounts.repository import AccountDeleteUnknown, AccountStorageError
+from app.config.system_config import DefaultsConfig, LoggingConfig
+from app.llm.personal_models import PersonalModel
+from app.logger.account_logging import AccountFileHandler, AccountLabel, account_log_context, discard_logs_after
 
 
 class UserDirectoryTests(unittest.TestCase):
@@ -223,7 +223,7 @@ class UserDirectoryTests(unittest.TestCase):
 
     def test_request_logs_use_usernames_and_omit_request_ids(self):
         from fastapi import FastAPI
-        from app import account_logging
+        from app.logger import account_logging
         from app.api.auth_middleware import AuthenticationMiddleware
         from test_auth import request
 

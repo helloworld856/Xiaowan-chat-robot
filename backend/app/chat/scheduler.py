@@ -12,19 +12,14 @@ from threading import Event
 from time import perf_counter
 from typing import Any
 
-from app.account_logging import discard_logs_after, logger
-from app.accounts.repository import User
+from app.accounts.models import User
+from app.chat.errors import ChatNotStarted
 from app.chat.memory import MemoryManager
 from app.chat.progress import ChatCancelled, chat_cancel_context
 from app.chat.state import AIChatState, create_initial_state
-from app.llm.configuration import AdminModelRuntime
 from app.llm.personal_models import PersonalModelStore
-
-
-class ChatNotStarted(Exception):
-    def __init__(self, status_code: int, message: str):
-        super().__init__(message)
-        self.status_code = status_code
+from app.llm.runtime import AdminModelRuntime
+from app.logger.account_logging import discard_logs_after, logger
 
 
 @dataclass

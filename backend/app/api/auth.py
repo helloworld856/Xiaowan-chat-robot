@@ -7,10 +7,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.account_logging import log_event
 from app.accounts.auth_service import (
     COOKIE_NAME,
-    USERNAME_PATTERN,
     AdminDeletionForbidden,
     InvalidCredentials,
     InvalidPassword,
@@ -18,16 +16,17 @@ from app.accounts.auth_service import (
     LoginThrottled,
     PasswordSaveFailed,
 )
+from app.accounts.models import USERNAME_PATTERN, User
 from app.accounts.repository import (
     AccountDeleteUnknown,
     AccountStorageError,
     DuplicateUsername,
     PasswordCommitUnknown,
     ReservedUsername,
-    User,
 )
-from app.chat.scheduler import ChatNotStarted
-from app.system_config import MAX_PASSWORD_INPUT_LENGTH, PasswordConfig
+from app.chat.errors import ChatNotStarted
+from app.config.system_config import MAX_PASSWORD_INPUT_LENGTH, PasswordConfig
+from app.logger.account_logging import log_event
 
 from .auth_middleware import request_client_ip
 from .credential_route import CredentialRoute

@@ -1,14 +1,14 @@
-# 读取json里的人格配置
+# 读取 json 里的人格配置
 import json
 
-from app import config
-from app.account_logging import logger
+from app.config import paths
+from app.logger.account_logging import logger
 
-# 初始化人格类，并返回人格
+
 class Persona:
     def __init__(self):
         try:
-            path = config.BACKEND_ROOT / 'persona_config' / 'persona.json'
+            path = paths.PERSONA_FILE_PATH
             data = json.loads(path.read_text(encoding='utf-8'))
             required = ('name', 'avatar', 'birthday', 'birthplace', 'core_persona')
             if (not isinstance(data, dict) or any(not isinstance(data.get(field), str) for field in required)

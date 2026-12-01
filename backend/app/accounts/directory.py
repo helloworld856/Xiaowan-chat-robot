@@ -5,14 +5,15 @@ from dataclasses import replace
 from pathlib import Path
 from shutil import rmtree
 
-from app.account_logging import close_account_logs, logger
-from app.accounts.files import require_directory, _sync_directory
-from app.accounts.repository import Account, AccountDeleteUnknown, SQLAccountStore, User
-from app.llm.personal_models import PersonalModelStore
-from app.llm.model_catalog import ModelCatalog
-from app.accounts.profile import ProfileStore
+from app.accounts.models import Account, User
 from app.accounts.preferences import FilePreferencesStore, Preferences, UserPreferencesStore
-from app.system_config import DefaultsConfig
+from app.accounts.profile import ProfileStore
+from app.accounts.repository import AccountDeleteUnknown, SQLAccountStore
+from app.config.system_config import DefaultsConfig
+from app.llm.catalog import ModelCatalog
+from app.llm.personal_models import PersonalModelStore
+from app.logger.account_logging import close_account_logs, logger
+from app.utils.files import require_directory, sync_directory
 
 
 class UserDirectoryStore:
@@ -53,7 +54,7 @@ class UserDirectoryStore:
         if original.exists() or original.is_symlink():
             raise FileExistsError(original)
         staged.rename(original)
-        _sync_directory(self.paths.root)
+        sync_directory(self.paths.root)
 
     def _remove_directory(self, directory: Path) -> None:
         try:
@@ -94,7 +95,7 @@ class UserDirectoryStore:
             original.rename(staged)
         try:
             if staged.exists():
-                _sync_directory(self.paths.root)
+                sync_directory(self.paths.root)
             accounts.delete(account)
         except AccountDeleteUnknown:
             # 保留暂存目录。登录或启动时按数据库中是否仍有账号决定恢复或清理。

@@ -5,12 +5,19 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.accounts.files import UserDataPaths, protect_file, read_text, replace_json
-from app.json_files import backup_provider_migration
-from app.llm.admin_settings import ApiKey, ModelSelection, ModelSettings
-from app.llm.model_catalog import (BaseURL, ModelAdapter, ModelCatalog, ModelEndpoint, ModelMerchant,
-                                   default_model_catalog, migration_model_name)
+from app.accounts.paths import UserDataPaths
+from app.llm.catalog import (
+    BaseURL,
+    ModelAdapter,
+    ModelCatalog,
+    ModelEndpoint,
+    ModelMerchant,
+    default_model_catalog,
+    migration_model_name,
+)
 from app.llm.public_endpoint import PublicEndpoint
+from app.llm.schemas import ApiKey, ModelSelection, ModelSettings
+from app.utils.files import backup_provider_migration, protect_file, read_text, replace_json
 
 
 class PersonalModelAddressChange(ValueError):

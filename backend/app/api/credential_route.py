@@ -3,7 +3,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
-from app.account_logging import log_event
+from app.logger.account_logging import log_event
 
 
 # 认证和模型配置共用此路由类，校验错误只返回字段诊断。

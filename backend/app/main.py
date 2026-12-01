@@ -1,9 +1,9 @@
-from app.account_logging import configure_logging
+from app.api.static_files import SiteStaticFiles
 from app.application import build_application
-from app.config import BACKEND_ROOT, PROJECT_ROOT
-from app.database.mysql import open_pool
-from app.static_assets import SiteStaticFiles
-from app.system_config import load_system_config
+from app.config.paths import BACKEND_ROOT, PROJECT_ROOT
+from app.config.system_config import load_system_config
+from app.database.schema import open_pool
+from app.logger.account_logging import configure_logging
 
 
 config = load_system_config(migrate=True)

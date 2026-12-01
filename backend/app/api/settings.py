@@ -2,12 +2,12 @@ from logging import WARNING
 
 import pymysql
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.account_logging import log_event
 from app.accounts.preferences import Preferences
-from app.llm.admin_settings import AppSettings
-from app.llm.model_catalog import ModelMerchant
+from app.llm.catalog import ModelMerchant
+from app.llm.schemas import ModelSettings
+from app.logger.account_logging import log_event
 
 router = APIRouter()
 
@@ -26,7 +26,10 @@ class ModelOptions(BaseModel):
     providers: dict[ModelMerchant, ProviderOptions]
 
 
-class UserSettings(AppSettings):
+class UserSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    model: ModelSettings | None = None
+    preferences: Preferences = Field(default_factory=Preferences)
     model_ready: bool
     model_options: ModelOptions
 
