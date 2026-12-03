@@ -41,7 +41,6 @@ jobs:
         env:
           XIAOWAN_TEST_MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
           XIAOWAN_TEST_MYSQL_PASSWORD: xiaowan-ci-only
-      - run: bash -n deploy/xiaowan-update
 
   frontend:
     runs-on: ubuntu-latest

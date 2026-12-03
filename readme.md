@@ -42,12 +42,11 @@
 │   ├── public/                     # 头像、网站图标等静态资源
 │   ├── tests/                      # 前端测试
 │   └── vite.config.mts             # Vite 构建和开发代理配置
-├── deploy/                        # 更新脚本与 systemd 服务模板
 ├── requirements.in                # Python 直接依赖
 └── requirements.txt               # Python 依赖锁，供本地、CI 和部署安装
 ```
 
-实际运行配置 `backend/.env`、`backend/app/config/system_config.json`，账号目录 `backend/user_data/`，以及生成的系统日志 `backend/app.log` 和前端产物 `frontend/dist/` 由各环境自行维护。部署手册 `docs/DEPLOY.md` 和配置说明 `docs/CONFIG.md` 在本地工作区维护。
+实际运行配置 `backend/.env`、`backend/app/config/system_config.json`，账号目录 `backend/user_data/`，以及生成的系统日志 `backend/app.log` 和前端产物 `frontend/dist/` 由各环境自行维护。部署文件 `deploy/`、部署手册 `docs/DEPLOY.md` 和配置说明 `docs/CONFIG.md` 在本地工作区维护（不随 Git 提交）。
 
 ## 环境要求
 
