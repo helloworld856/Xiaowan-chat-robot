@@ -1,8 +1,7 @@
 import {nextTick, reactive, ref} from 'vue';
 import {
     AuthRequiredError, CancelledRequestError, ChatNotStartedError, UserCancelledChatError,
-    cancelChatAPI, chatAPI, deleteHistoryRoundAPI, getRequestGeneration,
-    historyAPI, regenerateChatAPI
+    cancelChatAPI, chatAPI, getRequestGeneration, historyAPI
 } from '../ts/api.ts';
 import {inputLimits} from '../ts/global_config.ts';
 import type {ChatResponse, ConversationItem} from '../ts/global_config.ts';
@@ -237,12 +236,7 @@ export function useChat(options: ChatOptions) {
         else if (draft.value !== parsed.body) draft.value = `${parsed.body}\n${draft.value}`;
     }
 
-    async function runTurnRequest(
-        turn: ChatTurn,
-        invoke: (control: ActiveTurnControl) => Promise<ChatResponse>,
-        onAbortRestore: () => void,
-        onErrorFallback: (error: unknown, isCurrent: () => boolean) => Promise<void> | void,
-    ) {
+    async function submitMessage(turn: ChatTurn) {
         const isCurrent = currentOperation();
         const startedAt = performance.now();
         const turnId = makeTurnId();
@@ -278,10 +272,18 @@ export function useChat(options: ChatOptions) {
             options.scrollAfterRender(false);
         });
 
+        const removeAndRestore = () => {
+            entries.value = entries.value.filter(entry => entry !== turn);
+            restoreCancelledDraft(turn.user);
+        };
+
         try {
             let data: ChatResponse;
             try {
-                data = await Promise.race([invoke(control), cancelGate]).finally(() => {
+                const request = typeof cancelChatAPI === 'function'
+                    ? chatAPI(turn.user, {turnId: control.turnId, signal: control.controller?.signal})
+                    : chatAPI(turn.user);
+                data = await Promise.race([request, cancelGate]).finally(() => {
                     responsePending = false;
                     if (activeControl === control) cancellable.value = false;
                 });
@@ -290,15 +292,20 @@ export function useChat(options: ChatOptions) {
                 finishReplyDelay?.();
                 isTyping.value = false;
                 if (control.cancelled || isUserCancelled(error)) {
-                    onAbortRestore();
+                    removeAndRestore();
                     return;
                 }
-                await onErrorFallback(error, isCurrent);
+                if (error instanceof ChatNotStartedError) {
+                    turn.failure = error;
+                    options.showAlert(error.message);
+                } else {
+                    await reconcileDelivery(turn, isCurrent);
+                }
                 return;
             }
 
             if (!isCurrent() || control.cancelled) {
-                if (control.cancelled && isCurrent()) onAbortRestore();
+                if (control.cancelled && isCurrent()) removeAndRestore();
                 return;
             }
             await revealReplies(turn, data, firstReplyDelay, startedAt, isCurrent);
@@ -313,27 +320,6 @@ export function useChat(options: ChatOptions) {
                 setBusy(false);
             }
         }
-    }
-
-    async function submitMessage(turn: ChatTurn) {
-        await runTurnRequest(
-            turn,
-            control => typeof cancelChatAPI === 'function'
-                ? chatAPI(turn.user, {turnId: control.turnId, signal: control.controller?.signal})
-                : chatAPI(turn.user),
-            () => {
-                entries.value = entries.value.filter(entry => entry !== turn);
-                restoreCancelledDraft(turn.user);
-            },
-            async (error, isCurrent) => {
-                if (error instanceof ChatNotStartedError) {
-                    turn.failure = error;
-                    options.showAlert(error.message);
-                } else {
-                    await reconcileDelivery(turn, isCurrent);
-                }
-            },
-        );
     }
 
     async function sendMessage() {
@@ -384,60 +370,6 @@ export function useChat(options: ChatOptions) {
         await submitMessage(turn);
     }
 
-    async function regenerateTurn(turn: ChatTurn) {
-        if (busy.value || !options.canSend()) return;
-        if (entries.value[entries.value.length - 1] !== turn) {
-            options.showAlert('只能重新生成最新一轮对话');
-            return;
-        }
-        if (turn.round === null) {
-            turn.failure = undefined;
-            turn.replies = [];
-            await submitMessage(turn);
-            return;
-        }
-
-        const round = turn.round;
-        const previousReplies = [...turn.replies];
-        const previousCreatedAt = turn.createdAt;
-        turn.replies = [];
-
-        await runTurnRequest(
-            turn,
-            control => regenerateChatAPI(round, {turnId: control.turnId, signal: control.controller?.signal}),
-            () => {
-                turn.replies = previousReplies;
-                turn.createdAt = previousCreatedAt;
-            },
-            error => {
-                turn.replies = previousReplies;
-                turn.createdAt = previousCreatedAt;
-                options.showAlert(error instanceof Error ? error.message : '重新生成失败，请稍后重试');
-            },
-        );
-    }
-
-    async function deleteTurn(turn: ChatTurn) {
-        if (busy.value || !options.canSend() || !entries.value.includes(turn)) return false;
-        const isCurrent = currentOperation();
-        if (turn.round !== null) {
-            setBusy(true);
-            try {
-                await deleteHistoryRoundAPI(turn.round);
-            } catch (error) {
-                if (isCurrent() && !(error instanceof AuthRequiredError) && !(error instanceof CancelledRequestError)) {
-                    options.showAlert(error instanceof Error ? error.message : '删除该轮对话失败，请稍后重试');
-                }
-                return false;
-            } finally {
-                if (isCurrent()) setBusy(false);
-            }
-        }
-        if (!isCurrent()) return false;
-        entries.value = entries.value.filter(entry => entry !== turn);
-        return true;
-    }
-
     function clearHistory() {
         revision++;
         activeControl?.abort();
@@ -459,6 +391,6 @@ export function useChat(options: ChatOptions) {
     return {
         draft, quote, entries, busy, cancellable, isTyping,
         setQuote, clearQuote, loadHistory, sendMessage, cancelSend,
-        activateFailure, regenerateTurn, deleteTurn, clearHistory, reset,
+        activateFailure, clearHistory, reset,
     };
 }

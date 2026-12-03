@@ -66,7 +66,7 @@ async function requestJSON<T>(path: string, options: RequestInit, fallback: stri
         throw new AuthRequiredError(typeof body?.detail === 'string' ? body.detail : '请先登录');
     }
     // 后端明确表示未开始处理时，才给原消息加上失败标记。
-    if (path.startsWith('/chat') && (response.status === 403 || response.status === 422 || response.status === 409 || response.status === 429 || response.status === 503) &&
+    if (path === '/chat' && (response.status === 403 || response.status === 422 || response.status === 429 || response.status === 503) &&
         body?.detail?.code === 'CHAT_NOT_STARTED') {
         const retryable = response.status !== 422;
         const message = response.status === 403 ? '请先在设置中配置个人模型和 API Key' :
@@ -87,15 +87,6 @@ export function chatAPI(userInput: string, options?: CancellableChatOptions): Pr
     }, '聊天请求失败', 'session', options?.signal);
 }
 
-export function regenerateChatAPI(conversationRound: number, options?: CancellableChatOptions): Promise<ChatResponse> {
-    const payload = options?.turnId
-        ? {conversation_round: conversationRound, turn_id: options.turnId}
-        : {conversation_round: conversationRound};
-    return requestJSON('/chat/regenerate', {
-        method: 'POST', signal: AbortSignal.timeout(180000), body: JSON.stringify(payload)
-    }, '重新生成失败，请稍后重试', 'session', options?.signal);
-}
-
 export function cancelChatAPI(turnId?: string) {
     return requestJSON<{ok: boolean; cancelled: boolean}>('/chat/cancel', {
         method: 'POST', signal: AbortSignal.timeout(10000),
@@ -111,12 +102,6 @@ export function historyAPI(num: number, front = true) {
 
 export function clearHistoryAPI() {
     return requestJSON<{ok: boolean}>('/history', {method: 'DELETE'}, '清空聊天记录失败，请稍后重试');
-}
-
-export function deleteHistoryRoundAPI(conversationRound: number) {
-    return requestJSON<{ok: boolean}>(`/history/${conversationRound}`, {
-        method: 'DELETE', signal: AbortSignal.timeout(15000)
-    }, '删除该轮对话失败，请稍后重试');
 }
 
 export function deleteAccountAPI(current_password: string) {

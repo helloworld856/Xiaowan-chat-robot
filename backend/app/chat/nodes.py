@@ -1,7 +1,6 @@
 import re
 from time import time
 
-from app.chat.errors import ChatNotStarted
 from app.chat.memory import MemoryManager, format_history_dialogue
 from app.chat.progress import ChatCancelled, check_cancelled
 from app.chat.state import AIChatState
@@ -37,9 +36,8 @@ def get_total_tokens(message) -> int:
     return 0
 
 
-def _context_history(state: AIChatState, memorier: MemoryManager) -> str:
-    rows = memorier.history_cache[:-1] if state.get('regenerate_round') is not None else memorier.history_cache
-    return format_history_dialogue(rows, bot_name=persona.BOT_NAME)
+def _context_history(memorier: MemoryManager) -> str:
+    return format_history_dialogue(memorier.history_cache, bot_name=persona.BOT_NAME)
 
 
 # 基础结点定义
@@ -57,42 +55,31 @@ def start_node(state: AIChatState, memorier: MemoryManager, agents, *,
         state['total_tokens'] = 0
         memorier.refresh_if_needed()
 
-        regenerate_round = state.get('regenerate_round')
-        if regenerate_round is not None:
-            if not memorier.history_cache or memorier.history_cache[-1]['conversation_round'] != regenerate_round:
-                raise ChatNotStarted(409, '只能重新生成最新一轮对话')
-            state['user_input'] = memorier.history_cache[-1]['user']
-            state['message'] = {
-                'conversation_round': regenerate_round,
-                'user': state['user_input'],
-                'assistant': [],
-            }
-        else:
-            state['message'] = {
-                'conversation_round': memorier.next_round,
-                'user': '',
-                'assistant': [],
-            }
-            # 计算历史文本的 Token 用量。
-            res = []
-            o = 0
-            for msg in memorier.history_cache:
-                o += 1
-                res.append(msg['user'])
-                res.extend(msg['assistant'])
-            history_text = memorier.abstract_cache + ','.join(res)
-            t = count_tokens(history_text) if history_text else 0
-            t += 4 * o  # 估算每轮历史记录的字段开销。
+        state['message'] = {
+            'conversation_round': memorier.next_round,
+            'user': '',
+            'assistant': [],
+        }
+        # 计算历史文本的 Token 用量。
+        res = []
+        o = 0
+        for msg in memorier.history_cache:
+            o += 1
+            res.append(msg['user'])
+            res.extend(msg['assistant'])
+        history_text = memorier.abstract_cache + ','.join(res)
+        t = count_tokens(history_text) if history_text else 0
+        t += 4 * o  # 估算每轮历史记录的字段开销。
 
-            if memorier.has_older_history or t > compression_tokens:
-                # 生成历史对话摘要
-                _, summary_agent, _ = agents
-                memorier.compress_history(summary_agent)
-                check_cancelled()
+        if memorier.has_older_history or t > compression_tokens:
+            # 生成历史对话摘要
+            _, summary_agent, _ = agents
+            memorier.compress_history(summary_agent)
+            check_cancelled()
 
         logger.info('结点"start_node"执行完成！')
         return state
-    except (ChatCancelled, ChatNotStarted):
+    except ChatCancelled:
         raise
     except Exception as error:
         logger.error('start node failed: %s', type(error).__name__)
@@ -105,11 +92,7 @@ def end_node(state: AIChatState, memorier: MemoryManager, _agents) -> AIChatStat
     logger.info('执行结点"end_node"...')
 
     # 保存失败时仍返回回复，由接口明确告知前端。
-    if state.get('regenerate_round') is not None:
-        state['saved'] = memorier.replace_last_message(state['message'])
-        state['regenerate_round'] = None
-    else:
-        state['saved'] = memorier.record_message(state['message'])
+    state['saved'] = memorier.record_message(state['message'])
 
     logger.info('本轮对话 %d：回复 %d 条，分析与回复 Token %s，耗时 %.2f 秒，保存%s',
                 state['message']['conversation_round'] + 1, len(state['ai_response']),
@@ -130,7 +113,7 @@ def analysis(state: AIChatState, memorier: MemoryManager, agents) -> AIChatState
         # 构建分析提示
         analysis_prompt = load_prompt(
             "analysis_prompt",
-            history=_context_history(state, memorier),
+            history=_context_history(memorier),
             abstract=memorier.abstract_cache or '无',
             user_input=user_input
         )
@@ -172,7 +155,7 @@ def generate(state: AIChatState, memorier: MemoryManager, agents) -> AIChatState
 
         answer_prompt = load_prompt(
             "answer_prompt",
-            history=_context_history(state, memorier),
+            history=_context_history(memorier),
             abstract=memorier.abstract_cache or '无',
             user_input=user_input,
             intent=state['analysis_result'].get('intent', '一般对话'),
