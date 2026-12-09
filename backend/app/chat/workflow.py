@@ -26,7 +26,7 @@ from app.tools.registry import CHAT_TOOLS
 DEFAULT_COMPRESSION_TOKENS = ChatConfig().history_compression_tokens
 DEFAULT_REPLY = '抱歉，本轮未能生成有效内容，请调整描述后再试一次。'
 MAX_TOOL_ROUNDS = 6
-MAX_TOOL_DISPLAY_CHARS = 2000
+MAX_TOOL_DISPLAY_CHARS = 8000
 MAX_TOOL_CONTEXT_CHARS = 8000
 
 
@@ -80,6 +80,34 @@ def _normalize_tool_args(raw_args) -> tuple[dict, bool]:
         except ValueError:
             pass
     return {}, False
+
+
+def _parse_music_payload(raw_output: str) -> dict | None:
+    if not raw_output or '"_xiaowan_music"' not in raw_output:
+        return None
+    try:
+        parsed = json.loads(raw_output)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict) or parsed.get('_xiaowan_music') is not True:
+        return None
+    return parsed
+
+
+def _extract_music_command(raw_output: str) -> dict | None:
+    parsed = _parse_music_payload(raw_output)
+    if parsed is None:
+        return None
+    command = parsed.get('player_command')
+    return command if isinstance(command, dict) and isinstance(command.get('action'), str) else None
+
+
+def _is_music_card_output(raw_output: str) -> bool:
+    parsed = _parse_music_payload(raw_output)
+    if parsed is None:
+        return False
+    tracks = parsed.get('tracks')
+    return isinstance(tracks, list) and len(tracks) > 0
 
 
 def run_agent_turn(
@@ -221,6 +249,7 @@ def run_agent_turn(
             additional_kwargs={'tool_calls': openai_raw_calls},
         ))
 
+        all_music_cards = bool(pending_executions)
         for call_id, tool_name, tool_args, parse_error in pending_executions:
             check_cancelled()
             tool_call_count += 1
@@ -272,7 +301,17 @@ def run_agent_turn(
                     'status': status,
                     'output': display_output,
                 })
+                if status == 'ok':
+                    music_command = _extract_music_command(raw_output)
+                    if music_command is not None:
+                        emit('music_action', music_command)
+            if status != 'ok' or not _is_music_card_output(raw_output):
+                all_music_cards = False
             messages.append(ToolMessage(content=context_output, tool_call_id=call_id, name=tool_name))
+
+        if all_music_cards:
+            exhausted_tools = False
+            break
 
     if exhausted_tools:
         check_cancelled()

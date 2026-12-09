@@ -13,7 +13,7 @@ from app.accounts.paths import UserDataPaths
 from app.accounts.preferences import UserPreferencesStore
 from app.accounts.profile import ProfileStore
 from app.accounts.repository import SQLAccountStore
-from app.api import chat, conversations, model, persona, settings, system
+from app.api import chat, conversations, model, music, persona, settings, system
 from app.api.auth import router as auth_router
 from app.api.auth_middleware import AuthenticationMiddleware
 from app.api.profile import router as profile_router
@@ -165,6 +165,6 @@ def build_application(db, profile_store, legacy_root, *, chat_config: ChatConfig
         max_waiting=chat_config.queue_size,
         wait_timeout=chat_config.queue_timeout,
     )
-    for module in (persona, system, settings, chat, model, conversations):
+    for module in (persona, system, settings, chat, model, conversations, music):
         application.include_router(module.router)
     return application

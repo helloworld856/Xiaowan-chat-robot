@@ -1,3 +1,5 @@
+import type {MusicPlayerCommand} from './music.ts';
+
 export interface ModelInfo {
     model_name: string;
     model_merchant: string;
@@ -46,6 +48,7 @@ export type ChatStreamEvent =
     | {event: 'token'; data: {text: string}}
     | {event: 'tool_start'; data: {id: string; name: string; args: Record<string, unknown>}}
     | {event: 'tool_end'; data: {id: string; name: string; status: 'ok' | 'error'; output: string}}
+    | {event: 'music_action'; data: MusicPlayerCommand}
     | {event: 'done'; data: {saved: boolean; conversation: Conversation | null; turn: Turn}}
     | {event: 'error'; data: {message: string}}
     | {event: 'cancelled'; data: Record<string, unknown>};

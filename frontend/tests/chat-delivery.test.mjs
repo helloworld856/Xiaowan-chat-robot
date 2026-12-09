@@ -5,6 +5,7 @@ import {compileModule, mountComponent, nextTick} from './vue-harness.mjs';
 
 const chatFormat = compileModule(fs.readFileSync(new URL('../src/ts/chat_format.ts', import.meta.url), 'utf8'));
 const markdown = compileModule(fs.readFileSync(new URL('../src/ts/markdown.ts', import.meta.url), 'utf8'));
+const musicModule = compileModule(fs.readFileSync(new URL('../src/ts/music.ts', import.meta.url), 'utf8'));
 const useChatSource = fs.readFileSync(new URL('../src/composables/useChat.ts', import.meta.url), 'utf8');
 const flushAsync = () => new Promise(setImmediate);
 
@@ -378,6 +379,9 @@ test('inline conversation rename ignores Enter during IME composition and submit
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
+            './MusicCard.vue': {__esModule: true, default: {render: () => null}},
+            '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
+            '../ts/music.ts': musicModule,
             '../composables/useChat.ts': {
                 useChat: () => ({
                     conversations: ref([{id: 5, title: '旧标题', created_at: 1, updated_at: 1}]),
@@ -448,6 +452,9 @@ test('Escape in a modal leaves the conversation sidebar open', async t => {
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
+            './MusicCard.vue': {__esModule: true, default: {render: () => null}},
+            '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
+            '../ts/music.ts': musicModule,
             '../composables/useChat.ts': {
                 useChat: () => ({
                     conversations: ref([]),

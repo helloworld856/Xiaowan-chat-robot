@@ -19,6 +19,7 @@ env/
 *.env
 !.env.example
 /backend/user_data/
+/backend/music/
 /backend/system_config.json
 /backend/settings.json
 /backend/auth_config/admin.json

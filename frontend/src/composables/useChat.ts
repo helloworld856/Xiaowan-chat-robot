@@ -7,6 +7,7 @@ import {
 import type {ConfirmOptions} from '../ts/dialogs.ts';
 import {inputLimits} from '../ts/global_config.ts';
 import type {ChatStreamEvent, Conversation, Part} from '../ts/global_config.ts';
+import type {MusicPlayerCommand} from '../ts/music.ts';
 
 export interface QuoteDraft {
     speaker: string;
@@ -29,6 +30,7 @@ interface ChatOptions {
     showAlert: (message: string) => void;
     confirmAction?: (options: ConfirmOptions) => Promise<string | null>;
     onBusyChange: (busy: boolean) => void;
+    onMusicAction?: (command: MusicPlayerCommand) => void;
     scrollAfterRender: (forceBottom: boolean) => void;
 }
 
@@ -406,6 +408,9 @@ export function useChat(options: ChatOptions) {
                                     recordFirstOutput();
                                 }
                                 options.scrollAfterRender(false);
+                                break;
+                            case 'music_action':
+                                options.onMusicAction?.(event.data);
                                 break;
                             case 'done': {
                                 isTyping.value = false;

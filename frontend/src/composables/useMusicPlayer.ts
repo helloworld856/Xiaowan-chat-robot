@@ -1,0 +1,411 @@
+import {computed, ref} from 'vue';
+import {normalizeMusicTrack} from '../ts/music.ts';
+import type {MusicPlayerCommand, MusicTrack, PlayMode} from '../ts/music.ts';
+
+interface AudioLike {
+    src: string;
+    currentTime: number;
+    readonly duration: number;
+    volume: number;
+    muted: boolean;
+    preload: string;
+    play(): Promise<void> | void;
+    pause(): void;
+    load?(): void;
+    addEventListener(type: string, listener: () => void): void;
+}
+
+export function createMusicPlayer(createAudio?: () => AudioLike | null) {
+    const queue = ref<MusicTrack[]>([]);
+    const currentIndex = ref(-1);
+    const playlistTitle = ref('');
+    const playing = ref(false);
+    const loading = ref(false);
+    const currentTime = ref(0);
+    const duration = ref(0);
+    const volume = ref(0.85);
+    const muted = ref(false);
+    const mode = ref<PlayMode>('list');
+    const notice = ref('');
+
+    const currentTrack = computed<MusicTrack | null>(() => {
+        const index = currentIndex.value;
+        return index >= 0 && index < queue.value.length ? queue.value[index] : null;
+    });
+
+    let audio: AudioLike | null = null;
+    let loadGeneration = 0;
+
+    function ensureAudio(): AudioLike | null {
+        if (audio) return audio;
+        if (createAudio) {
+            audio = createAudio();
+        } else if (typeof Audio !== 'undefined') {
+            audio = new Audio();
+        } else {
+            return null;
+        }
+        if (!audio) return null;
+        audio.preload = 'metadata';
+        audio.volume = volume.value;
+        audio.muted = muted.value;
+        audio.addEventListener('loadedmetadata', () => {
+            if (!audio) return;
+            const d = audio.duration;
+            if (Number.isFinite(d) && d > 0) duration.value = d;
+            loading.value = false;
+        });
+        audio.addEventListener('timeupdate', () => {
+            if (!audio) return;
+            if (Number.isFinite(audio.currentTime)) currentTime.value = audio.currentTime;
+            if (Number.isFinite(audio.duration) && audio.duration > 0) duration.value = audio.duration;
+        });
+        audio.addEventListener('play', () => {
+            playing.value = true;
+            loading.value = false;
+            notice.value = '';
+        });
+        audio.addEventListener('pause', () => {
+            playing.value = false;
+        });
+        audio.addEventListener('ended', () => {
+            handleEnded();
+        });
+        audio.addEventListener('error', () => {
+            loading.value = false;
+            playing.value = false;
+            if (currentTrack.value) {
+                notice.value = '本地音频加载失败，请确认文件仍在音乐文件夹中';
+            }
+        });
+        return audio;
+    }
+
+    function startAudioPlayback(element: AudioLike, token: number) {
+        try {
+            const promise = element.play();
+            if (promise && typeof promise.then === 'function') {
+                promise.catch((error: unknown) => {
+                    if (token !== loadGeneration) return;
+                    loading.value = false;
+                    playing.value = false;
+                    const name = (error as {name?: string})?.name || '';
+                    if (name === 'AbortError') return;
+                    if (name === 'NotAllowedError') {
+                        notice.value = '浏览器限制了自动播放，点击卡片上的播放按钮即可开始';
+                    } else {
+                        notice.value = '播放启动失败，请重试';
+                    }
+                });
+            } else {
+                playing.value = true;
+                loading.value = false;
+            }
+        } catch {
+            loading.value = false;
+            playing.value = false;
+            notice.value = '播放启动失败，请重试';
+        }
+    }
+
+    function loadCurrentTrack(autoplay: boolean) {
+        const track = currentTrack.value;
+        loadGeneration++;
+        const token = loadGeneration;
+        notice.value = '';
+        currentTime.value = 0;
+        duration.value = 0;
+
+        const element = ensureAudio();
+        if (!track) {
+            if (element) {
+                element.pause();
+                element.src = '';
+            }
+            playing.value = false;
+            loading.value = false;
+            return;
+        }
+
+        if (!element) {
+            playing.value = autoplay;
+            loading.value = false;
+            return;
+        }
+
+        loading.value = autoplay;
+        element.src = track.stream_url;
+        element.load?.();
+        if (autoplay) {
+            startAudioPlayback(element, token);
+        } else {
+            element.pause();
+            playing.value = false;
+            loading.value = false;
+        }
+    }
+
+    function playTrack(track: MusicTrack, contextTracks?: MusicTrack[], title = '') {
+        if (contextTracks && contextTracks.length > 0) {
+            const unique: MusicTrack[] = [];
+            const seen = new Set<string>();
+            for (const item of contextTracks) {
+                if (!seen.has(item.id)) {
+                    seen.add(item.id);
+                    unique.push(item);
+                }
+            }
+            const targetIndex = unique.findIndex(item => item.id === track.id);
+            queue.value = targetIndex >= 0 ? unique : [...unique, track];
+            currentIndex.value = targetIndex >= 0 ? targetIndex : queue.value.length - 1;
+            if (title) playlistTitle.value = title;
+            loadCurrentTrack(true);
+            return;
+        }
+
+        const existingIndex = queue.value.findIndex(item => item.id === track.id);
+        if (existingIndex >= 0) {
+            if (currentIndex.value === existingIndex && currentTrack.value) {
+                resume();
+                return;
+            }
+            currentIndex.value = existingIndex;
+        } else {
+            queue.value = [...queue.value, track];
+            currentIndex.value = queue.value.length - 1;
+        }
+        loadCurrentTrack(true);
+    }
+
+    function enqueueTrack(track: MusicTrack) {
+        const exists = queue.value.some(item => item.id === track.id);
+        if (!exists) {
+            queue.value = [...queue.value, track];
+        }
+        if (currentIndex.value === -1 && queue.value.length > 0) {
+            currentIndex.value = 0;
+            loadCurrentTrack(false);
+        }
+    }
+
+    function loadPlaylist(tracks: MusicTrack[], title = '', autoplay = true) {
+        if (!tracks.length) return;
+        const unique: MusicTrack[] = [];
+        const seen = new Set<string>();
+        for (const item of tracks) {
+            if (!seen.has(item.id)) {
+                seen.add(item.id);
+                unique.push(item);
+            }
+        }
+        queue.value = unique;
+        playlistTitle.value = title;
+        currentIndex.value = 0;
+        loadCurrentTrack(autoplay);
+    }
+
+    function pause() {
+        const element = ensureAudio();
+        element?.pause();
+        playing.value = false;
+        loading.value = false;
+    }
+
+    function resume() {
+        if (!currentTrack.value) {
+            if (queue.value.length > 0) {
+                currentIndex.value = 0;
+                loadCurrentTrack(true);
+            }
+            return;
+        }
+        const element = ensureAudio();
+        if (!element) {
+            playing.value = true;
+            return;
+        }
+        if (!element.src || !element.src.endsWith(currentTrack.value.stream_url)) {
+            loadCurrentTrack(true);
+            return;
+        }
+        startAudioPlayback(element, loadGeneration);
+    }
+
+    function togglePlay() {
+        if (playing.value) pause();
+        else resume();
+    }
+
+    function next() {
+        const count = queue.value.length;
+        if (count === 0) return;
+        if (mode.value === 'shuffle' && count > 1) {
+            let pick = currentIndex.value;
+            while (pick === currentIndex.value) {
+                pick = Math.floor(Math.random() * count);
+            }
+            currentIndex.value = pick;
+        } else {
+            currentIndex.value = (currentIndex.value + 1) % count;
+        }
+        loadCurrentTrack(true);
+    }
+
+    function prev() {
+        const count = queue.value.length;
+        if (count === 0) return;
+        if (currentTime.value > 3 && audio) {
+            seek(0);
+            return;
+        }
+        currentIndex.value = currentIndex.value <= 0 ? count - 1 : currentIndex.value - 1;
+        loadCurrentTrack(true);
+    }
+
+    function handleEnded() {
+        if (mode.value === 'single' && currentTrack.value) {
+            seek(0);
+            resume();
+            return;
+        }
+        if (queue.value.length > 1) {
+            next();
+            return;
+        }
+        playing.value = false;
+        currentTime.value = 0;
+    }
+
+    function stop() {
+        const element = ensureAudio();
+        if (element) {
+            element.pause();
+            element.currentTime = 0;
+        }
+        playing.value = false;
+        loading.value = false;
+        currentTime.value = 0;
+    }
+
+    function seek(seconds: number) {
+        const maxTime = duration.value > 0 ? duration.value : Math.max(seconds, 0);
+        const clamped = Math.max(0, Math.min(seconds, maxTime));
+        currentTime.value = clamped;
+        if (audio) {
+            audio.currentTime = clamped;
+        }
+    }
+
+    function setVolume(value: number) {
+        const clamped = Math.max(0, Math.min(1, value));
+        volume.value = clamped;
+        if (clamped > 0 && muted.value) muted.value = false;
+        if (audio) {
+            audio.volume = clamped;
+            audio.muted = muted.value;
+        }
+    }
+
+    function toggleMute() {
+        muted.value = !muted.value;
+        if (audio) audio.muted = muted.value;
+    }
+
+    function cycleMode() {
+        const order: PlayMode[] = ['list', 'single', 'shuffle'];
+        const nextIndex = (order.indexOf(mode.value) + 1) % order.length;
+        mode.value = order[nextIndex];
+    }
+
+    function applyMusicAction(command: MusicPlayerCommand) {
+        switch (command.action) {
+            case 'play_track': {
+                const track = normalizeMusicTrack(command.track);
+                if (track) playTrack(track);
+                break;
+            }
+            case 'enqueue': {
+                const track = normalizeMusicTrack(command.track);
+                if (track) enqueueTrack(track);
+                break;
+            }
+            case 'load_playlist': {
+                const rawTracks = Array.isArray(command.tracks) ? command.tracks : [];
+                const tracks = rawTracks.map(normalizeMusicTrack).filter((item): item is MusicTrack => item !== null);
+                if (tracks.length) {
+                    loadPlaylist(tracks, command.title || '', command.autoplay !== false);
+                }
+                break;
+            }
+            case 'pause':
+                pause();
+                break;
+            case 'resume':
+                resume();
+                break;
+            case 'next':
+                next();
+                break;
+            case 'prev':
+                prev();
+                break;
+            case 'stop':
+                stop();
+                break;
+        }
+    }
+
+    function reset() {
+        loadGeneration++;
+        if (audio) {
+            audio.pause();
+            audio.src = '';
+        }
+        queue.value = [];
+        currentIndex.value = -1;
+        playlistTitle.value = '';
+        playing.value = false;
+        loading.value = false;
+        currentTime.value = 0;
+        duration.value = 0;
+        notice.value = '';
+    }
+
+    return {
+        queue,
+        currentIndex,
+        currentTrack,
+        playlistTitle,
+        playing,
+        loading,
+        currentTime,
+        duration,
+        volume,
+        muted,
+        mode,
+        notice,
+        playTrack,
+        enqueueTrack,
+        loadPlaylist,
+        togglePlay,
+        pause,
+        resume,
+        next,
+        prev,
+        stop,
+        seek,
+        setVolume,
+        toggleMute,
+        cycleMode,
+        applyMusicAction,
+        reset,
+    };
+}
+
+export type MusicPlayerController = ReturnType<typeof createMusicPlayer>;
+
+const sharedMusicPlayer = createMusicPlayer();
+
+export function useMusicPlayer(): MusicPlayerController {
+    return sharedMusicPlayer;
+}

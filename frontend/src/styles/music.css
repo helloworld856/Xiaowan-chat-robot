@@ -1,0 +1,285 @@
+/* ========== 极简气泡内音乐卡片 ========== */
+
+.music-card {
+    margin: 0.55rem 0;
+    padding: 0.7rem 0.85rem;
+    max-width: 24rem;
+    border-radius: 14px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    background: rgba(255, 255, 255, 0.86);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+}
+
+.music-single-main {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.music-cover {
+    border-radius: 10px;
+    overflow: hidden;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.16), rgba(59, 130, 246, 0.22));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.music-cover-lg {
+    width: 3.25rem;
+    height: 3.25rem;
+}
+
+.music-cover-sm {
+    width: 2.35rem;
+    height: 2.35rem;
+    border-radius: 8px;
+}
+
+.music-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.music-cover-fallback {
+    font-size: 1.15rem;
+    opacity: 0.55;
+}
+
+.music-meta {
+    flex: 1;
+    min-width: 0;
+}
+
+.music-title {
+    font-weight: 600;
+    font-size: 0.92rem;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.music-artist {
+    font-size: 0.78rem;
+    opacity: 0.65;
+    margin-top: 0.15rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.music-play-circle {
+    width: 2.25rem;
+    height: 2.25rem;
+    border: none;
+    border-radius: 50%;
+    background: var(--btn-bg, #315e98);
+    color: var(--btn-text, #fff);
+    font-size: 0.82rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.music-play-circle:hover {
+    transform: scale(1.05);
+}
+
+.music-progress-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.6rem;
+}
+
+.music-time {
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.62;
+    flex-shrink: 0;
+}
+
+.music-range {
+    flex: 1;
+    min-width: 0;
+    accent-color: var(--select-accent, #315e98);
+    cursor: pointer;
+    height: 3px;
+}
+
+/* --- 多曲目列表 --- */
+.music-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.music-list-title {
+    font-weight: 600;
+    font-size: 0.88rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.music-play-all-btn {
+    border: none;
+    background: transparent;
+    color: var(--select-accent, #315e98);
+    font-size: 0.78rem;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 0.15rem 0.35rem;
+    border-radius: 6px;
+}
+
+.music-play-all-btn:hover {
+    background: rgba(59, 130, 246, 0.08);
+}
+
+.music-list-more {
+    font-weight: 400;
+    font-size: 0.74rem;
+    opacity: 0.6;
+}
+
+.music-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    max-height: 15.5rem;
+    overflow-y: auto;
+    padding-right: 0.15rem;
+}
+
+.music-list::-webkit-scrollbar {
+    width: 4px;
+}
+
+.music-list::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb, rgba(15, 23, 42, 0.2));
+    border-radius: 999px;
+}
+
+.music-list-hint {
+    margin: 0.45rem 0 0;
+    font-size: 0.72rem;
+    opacity: 0.58;
+    text-align: center;
+}
+
+.music-row {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.35rem 0.45rem;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.music-row:hover {
+    background: rgba(15, 23, 42, 0.045);
+}
+
+.music-row.is-active {
+    background: rgba(59, 130, 246, 0.09);
+}
+
+.music-row-play {
+    width: 1.75rem;
+    height: 1.75rem;
+    border: none;
+    border-radius: 50%;
+    background: rgba(15, 23, 42, 0.07);
+    color: inherit;
+    font-size: 0.72rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.music-row.is-active .music-row-play {
+    background: var(--btn-bg, #315e98);
+    color: var(--btn-text, #fff);
+}
+
+.music-list-footer {
+    margin-top: 0.5rem;
+    padding-top: 0.45rem;
+    border-top: 1px solid rgba(15, 23, 42, 0.07);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.music-list-footer .music-progress-bar {
+    flex: 1;
+    margin-top: 0;
+}
+
+.music-mini-transport {
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    flex-shrink: 0;
+}
+
+.music-mini-btn {
+    border: none;
+    background: transparent;
+    color: inherit;
+    opacity: 0.72;
+    cursor: pointer;
+    padding: 0.2rem 0.3rem;
+    font-size: 0.78rem;
+    border-radius: 6px;
+}
+
+.music-mini-btn:hover {
+    opacity: 1;
+    background: rgba(15, 23, 42, 0.06);
+}
+
+.music-notice {
+    font-size: 0.74rem;
+    color: #d97706;
+    margin: 0.4rem 0 0;
+}
+
+/* --- 深色主题「晚风夜色」 --- */
+:root.theme4 .music-card {
+    background: rgba(30, 41, 59, 0.78);
+    border-color: rgba(148, 163, 184, 0.16);
+}
+
+:root.theme4 .music-row:hover {
+    background: rgba(148, 163, 184, 0.1);
+}
+
+:root.theme4 .music-row.is-active {
+    background: rgba(96, 165, 250, 0.16);
+}
+
+:root.theme4 .music-row-play {
+    background: rgba(148, 163, 184, 0.18);
+}
+
+:root.theme4 .music-list-footer {
+    border-top-color: rgba(148, 163, 184, 0.16);
+}
+
+:root.theme4 .music-notice {
+    color: #fbbf24;
+}

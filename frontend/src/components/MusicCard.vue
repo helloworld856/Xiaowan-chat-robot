@@ -1,0 +1,146 @@
+<script setup lang="ts">
+import {computed, ref} from 'vue';
+import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
+import {formatDurationSeconds} from '../ts/music.ts';
+import type {MusicPayload, MusicTrack} from '../ts/music.ts';
+
+const props = defineProps<{
+    payload: MusicPayload;
+}>();
+
+const player = useMusicPlayer();
+const brokenCovers = ref<Set<string>>(new Set());
+
+const isSingleTrack = computed(() => props.payload.tracks.length === 1);
+const singleTrack = computed(() => (props.payload.tracks.length === 1 ? props.payload.tracks[0] : null));
+
+const listHeading = computed(() => {
+    if (props.payload.playlist_title) return props.payload.playlist_title;
+    return '本地音乐';
+});
+
+const hasActiveTrackInCard = computed(() => {
+    const active = player.currentTrack.value;
+    if (!active) return false;
+    return props.payload.tracks.some(item => item.id === active.id);
+});
+
+const maxDuration = computed(() => (player.duration.value > 0 ? player.duration.value : 1));
+
+function isCurrentTrack(track: MusicTrack): boolean {
+    return player.currentTrack.value?.id === track.id;
+}
+
+function isPlayingTrack(track: MusicTrack): boolean {
+    return isCurrentTrack(track) && player.playing.value;
+}
+
+function handlePlayOrToggle(track: MusicTrack) {
+    if (isCurrentTrack(track)) {
+        player.togglePlay();
+    } else {
+        player.playTrack(track, props.payload.tracks, props.payload.playlist_title || '');
+    }
+}
+
+function handlePlayAll() {
+    if (!props.payload.tracks.length) return;
+    player.loadPlaylist(props.payload.tracks, props.payload.playlist_title || '', true);
+}
+
+function markCoverBroken(trackId: string) {
+    const next = new Set(brokenCovers.value);
+    next.add(trackId);
+    brokenCovers.value = next;
+}
+
+function onSeekInput(event: Event) {
+    const value = Number((event.target as HTMLInputElement).value);
+    if (Number.isFinite(value)) player.seek(value);
+}
+</script>
+
+<template>
+    <div v-if="payload.tracks.length > 0" class="music-card" :class="{'is-single': isSingleTrack}" @click.stop>
+        <!-- 单曲极简卡片 -->
+        <template v-if="singleTrack">
+            <div class="music-single-main">
+                <div class="music-cover music-cover-lg">
+                    <img v-if="!brokenCovers.has(singleTrack.id)" :src="singleTrack.artwork_url"
+                        :alt="singleTrack.title" @error="markCoverBroken(singleTrack.id)">
+                    <span v-else class="music-cover-fallback" aria-hidden="true">♪</span>
+                </div>
+                <div class="music-meta">
+                    <div class="music-title" :title="singleTrack.title">{{ singleTrack.title }}</div>
+                    <div class="music-artist" :title="singleTrack.artist">{{ singleTrack.artist }}</div>
+                </div>
+                <button type="button" class="music-play-circle"
+                    :aria-label="isPlayingTrack(singleTrack) ? `暂停 ${singleTrack.title}` : `播放 ${singleTrack.title}`"
+                    @click="handlePlayOrToggle(singleTrack)">
+                    {{ isPlayingTrack(singleTrack) ? '❚❚' : '▶' }}
+                </button>
+            </div>
+            <div v-if="isCurrentTrack(singleTrack)" class="music-progress-bar">
+                <span class="music-time">{{ formatDurationSeconds(player.currentTime.value) }}</span>
+                <input type="range" class="music-range" aria-label="播放进度"
+                    min="0" :max="maxDuration" step="0.2" :value="player.currentTime.value"
+                    @input="onSeekInput">
+                <span class="music-time">{{ formatDurationSeconds(player.duration.value) }}</span>
+            </div>
+            <p v-if="isCurrentTrack(singleTrack) && player.notice.value" class="music-notice" role="status">
+                {{ player.notice.value }}
+            </p>
+        </template>
+
+        <!-- 多曲目/歌单极简卡片 -->
+        <template v-else>
+            <div class="music-list-header">
+                <span class="music-list-title">
+                    {{ listHeading }}
+                    <span v-if="payload.total && payload.total > payload.tracks.length" class="music-list-more">
+                        （已展示 {{ payload.tracks.length }} / 共 {{ payload.total }} 首）
+                    </span>
+                </span>
+                <button type="button" class="music-play-all-btn" @click="handlePlayAll">▶ 播放全部</button>
+            </div>
+            <div class="music-list">
+                <div v-for="track in payload.tracks" :key="track.id" class="music-row"
+                    :class="{'is-active': isCurrentTrack(track)}" @click="handlePlayOrToggle(track)">
+                    <div class="music-cover music-cover-sm">
+                        <img v-if="!brokenCovers.has(track.id)" :src="track.artwork_url"
+                            :alt="track.title" @error="markCoverBroken(track.id)">
+                        <span v-else class="music-cover-fallback" aria-hidden="true">♪</span>
+                    </div>
+                    <div class="music-meta">
+                        <div class="music-title" :title="track.title">{{ track.title }}</div>
+                        <div class="music-artist" :title="track.artist">{{ track.artist }}</div>
+                    </div>
+                    <button type="button" class="music-row-play"
+                        :aria-label="isPlayingTrack(track) ? `暂停 ${track.title}` : `播放 ${track.title}`"
+                        @click.stop="handlePlayOrToggle(track)">
+                        {{ isPlayingTrack(track) ? '❚❚' : '▶' }}
+                    </button>
+                </div>
+            </div>
+            <div v-if="hasActiveTrackInCard" class="music-list-footer">
+                <div class="music-progress-bar">
+                    <span class="music-time">{{ formatDurationSeconds(player.currentTime.value) }}</span>
+                    <input type="range" class="music-range" aria-label="播放进度"
+                        min="0" :max="maxDuration" step="0.2" :value="player.currentTime.value"
+                        @input="onSeekInput">
+                    <span class="music-time">{{ formatDurationSeconds(player.duration.value) }}</span>
+                </div>
+                <div class="music-mini-transport">
+                    <button type="button" class="music-mini-btn" aria-label="上一首" @click="player.prev()">⏮</button>
+                    <button type="button" class="music-mini-btn" aria-label="下一首" @click="player.next()">⏭</button>
+                </div>
+            </div>
+            <p v-if="payload.total && payload.total > payload.tracks.length" class="music-list-hint">
+                曲库共 {{ payload.total }} 首，可说歌名、歌手或“换一批”查看更多
+            </p>
+            <p v-if="hasActiveTrackInCard && player.notice.value" class="music-notice" role="status">
+                {{ player.notice.value }}
+            </p>
+        </template>
+    </div>
+</template>

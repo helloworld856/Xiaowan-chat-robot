@@ -6,6 +6,7 @@ import AuthScreen from './components/AuthScreen.vue';
 import ChatWorkspace from './components/ChatWorkspace.vue';
 import ProfileDialog from './components/ProfileDialog.vue';
 import SettingsDialog from './components/SettingsDialog.vue';
+import {useMusicPlayer} from './composables/useMusicPlayer.ts';
 import {useSession} from './composables/useSession.ts';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration, personaAPI} from './ts/api.ts';
 import type {ProfileInfo} from './ts/api.ts';
@@ -27,6 +28,7 @@ const ready = ref(false);
 const chatBusy = ref(false);
 const clearingHistory = ref(false);
 
+const musicPlayer = useMusicPlayer();
 const session = useSession({onAuthenticated: initialize, onSignedOut: resetAccount, confirmAction, showAlert});
 const {user, starting, sessionHidden, busy: sessionBusy, loggingOut} = session;
 const isAdmin = computed(() => user.value?.role === 'admin');
@@ -90,6 +92,7 @@ function resetAccount() {
     profileDialog.value?.reset();
     settings.value?.reset();
     chat.value?.reset();
+    musicPlayer.reset();
     profile.value = null;
     persona.value = null;
     applyPreferences(defaultPreferences);

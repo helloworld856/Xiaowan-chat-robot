@@ -46,6 +46,11 @@ function startupHarness(t, loadPersona = async () => persona, savedPreferences =
                 async loadConversations() { calls.push('conversations'); },
                 reset() { calls.push('reset-chat'); }
             }), props => [String(props.ready), props.profile?.avatar_url, props.persona?.BOT_AVATAR, props.shortcut].join('|'))},
+            './composables/useMusicPlayer.ts': {
+                useMusicPlayer: () => ({
+                    reset() {},
+                }),
+            },
             './components/ProfileDialog.vue': {__esModule: true, default: component('test-profile', emit => ({
                 async load() { calls.push('profile'); emit('profile-change', profile); },
                 reset() {}

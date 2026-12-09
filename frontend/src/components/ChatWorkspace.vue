@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue';
 import ChatComposer from './ChatComposer.vue';
+import MusicCard from './MusicCard.vue';
 import {useChat} from '../composables/useChat.ts';
+import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import type {ProfileInfo} from '../ts/api.ts';
 import {formatChatTimestamp, parseQuotedMessage, shouldShowTimeDivider} from '../ts/chat_format.ts';
 import type {ConfirmOptions} from '../ts/dialogs.ts';
 import type {Conversation, PersonaInfo, ToolPart} from '../ts/global_config.ts';
 import {renderMarkdown} from '../ts/markdown.ts';
+import {parseMusicToolPayload} from '../ts/music.ts';
+import type {MusicPayload} from '../ts/music.ts';
 import type {Preferences} from '../ts/preferences.ts';
 
 const props = defineProps<{
@@ -45,13 +49,21 @@ const codeCopyTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
 let observer: ResizeObserver | undefined;
 let scrollingToBottom = false;
 
+const musicPlayer = useMusicPlayer();
+
 const chatState = useChat({
     canSend: () => props.ready && !props.clearingHistory,
     showAlert: message => props.showAlert(message),
     confirmAction: options => props.confirmAction ? props.confirmAction(options) : Promise.resolve(''),
     onBusyChange: value => emit('busy-change', value),
+    onMusicAction: command => musicPlayer.applyMusicAction(command),
     scrollAfterRender,
 });
+
+function musicPayloadFor(part: ToolPart): MusicPayload | null {
+    if (part.status !== 'ok' || !part.output) return null;
+    return parseMusicToolPayload(part.output);
+}
 
 const {
     conversations,
@@ -552,27 +564,30 @@ defineExpose({loadConversations, clearHistory, reset});
                                                 :id="`${replyCardId(turn.id)}-part-${partIndex}`"
                                                 class="assistant-markdown md-body"
                                                 v-html="renderMarkdown(part.text)"></div>
-                                            <details v-else :id="`tool-card-${turn.id}-${part.id}`"
-                                                class="tool-card" :data-status="part.status">
-                                                <summary class="tool-card-summary">
-                                                    <span class="tool-card-chevron" aria-hidden="true"></span>
-                                                    <span class="tool-card-title">调用工具 · {{ part.name }}</span>
-                                                    <span class="tool-status-badge" :class="`is-${part.status}`">
-                                                        <span class="tool-status-dot" aria-hidden="true"></span>
-                                                        <span>{{ formatToolStatus(part.status) }}</span>
-                                                    </span>
-                                                </summary>
-                                                <div class="tool-card-body">
-                                                    <div class="tool-section">
-                                                        <div class="tool-section-label">参数</div>
-                                                        <pre class="tool-pre">{{ formatToolArgs(part.args) }}</pre>
+                                            <template v-else>
+                                                <details :id="`tool-card-${turn.id}-${part.id}`"
+                                                    class="tool-card" :data-status="part.status">
+                                                    <summary class="tool-card-summary">
+                                                        <span class="tool-card-chevron" aria-hidden="true"></span>
+                                                        <span class="tool-card-title">调用工具 · {{ part.name }}</span>
+                                                        <span class="tool-status-badge" :class="`is-${part.status}`">
+                                                            <span class="tool-status-dot" aria-hidden="true"></span>
+                                                            <span>{{ formatToolStatus(part.status) }}</span>
+                                                        </span>
+                                                    </summary>
+                                                    <div class="tool-card-body">
+                                                        <div class="tool-section">
+                                                            <div class="tool-section-label">参数</div>
+                                                            <pre class="tool-pre">{{ formatToolArgs(part.args) }}</pre>
+                                                        </div>
+                                                        <div v-if="part.output || part.status !== 'running'" class="tool-section">
+                                                            <div class="tool-section-label">输出</div>
+                                                            <pre class="tool-pre">{{ part.output || '（无输出）' }}</pre>
+                                                        </div>
                                                     </div>
-                                                    <div v-if="part.output || part.status !== 'running'" class="tool-section">
-                                                        <div class="tool-section-label">输出</div>
-                                                        <pre class="tool-pre">{{ part.output || '（无输出）' }}</pre>
-                                                    </div>
-                                                </div>
-                                            </details>
+                                                </details>
+                                                <MusicCard v-if="musicPayloadFor(part)" :payload="musicPayloadFor(part)!" />
+                                            </template>
                                         </template>
                                         <div v-if="isAwaitingPostToolReply(turn.id, turn.parts)"
                                             class="assistant-step-pending" role="status" aria-label="正在根据工具结果生成回复">
