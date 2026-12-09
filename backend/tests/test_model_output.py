@@ -179,3 +179,100 @@ class ModelOutputTests(unittest.TestCase):
             len([p for p in result['turn']['parts'] if p['type'] == 'tool']),
             workflow.MAX_TOOL_ROUNDS,
         )
+
+    def test_tongyi_parallel_tool_call_stream_subtraction_does_not_raise_index_error(self):
+        from langchain_community.chat_models import tongyi
+        from app.llm.factory import create_model
+
+        model = create_model(
+            'tongyi',
+            'sk-test',
+            'qwen3-max',
+            0.3,
+            base_url='https://dashscope.aliyuncs.com/api/v1',
+            adapter='dashscope',
+        )
+        raw_responses = [
+            {
+                'output': {
+                    'choices': [{
+                        'finish_reason': 'null',
+                        'message': {
+                            'role': 'assistant',
+                            'content': '哈哈',
+                            'tool_calls': [
+                                {
+                                    'id': 'call_bj',
+                                    'type': 'function',
+                                    'function': {'name': 'weather_query', 'arguments': '{"location": "北'},
+                                },
+                            ],
+                        },
+                    }],
+                },
+            },
+            {
+                'output': {
+                    'choices': [{
+                        'finish_reason': 'null',
+                        'message': {
+                            'role': 'assistant',
+                            'content': '哈哈哈',
+                            'tool_calls': [
+                                {
+                                    'id': 'call_bj',
+                                    'type': 'function',
+                                    'function': {'name': 'weather_query', 'arguments': '{"location": "北京", "day_offset": 1}'},
+                                },
+                                {
+                                    'id': 'call_sh',
+                                    'type': 'function',
+                                    'function': {'name': 'weather_query', 'arguments': '{"location": "上'},
+                                },
+                            ],
+                        },
+                    }],
+                },
+            },
+            {
+                'output': {
+                    'choices': [{
+                        'finish_reason': 'tool_calls',
+                        'message': {
+                            'role': 'assistant',
+                            'content': '哈哈哈',
+                            'tool_calls': [
+                                {
+                                    'id': 'call_bj',
+                                    'type': 'function',
+                                    'function': {'name': 'weather_query', 'arguments': '{"location": "北京", "day_offset": 1}'},
+                                },
+                                {
+                                    'id': 'call_sh',
+                                    'type': 'function',
+                                    'function': {'name': 'weather_query', 'arguments': '{"location": "上海", "day_offset": 1}'},
+                                },
+                            ],
+                        },
+                    }],
+                },
+            },
+        ]
+
+        accumulated = None
+        prev = None
+        for resp in raw_responses:
+            delta = resp if prev is None else model.subtract_client_response(resp, prev)
+            prev = resp
+            chunk = tongyi.convert_dict_to_message(delta['output']['choices'][0]['message'], is_chunk=True)
+            accumulated = chunk if accumulated is None else accumulated + chunk
+
+        self.assertIsNotNone(accumulated)
+        self.assertEqual(accumulated.content, '哈哈哈')
+        self.assertEqual(len(accumulated.tool_calls), 2)
+        self.assertEqual(accumulated.tool_calls[0]['id'], 'call_bj')
+        self.assertEqual(accumulated.tool_calls[0]['name'], 'weather_query')
+        self.assertEqual(accumulated.tool_calls[0]['args'], {'location': '北京', 'day_offset': 1})
+        self.assertEqual(accumulated.tool_calls[1]['id'], 'call_sh')
+        self.assertEqual(accumulated.tool_calls[1]['name'], 'weather_query')
+        self.assertEqual(accumulated.tool_calls[1]['args'], {'location': '上海', 'day_offset': 1})

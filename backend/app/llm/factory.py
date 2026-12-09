@@ -1,4 +1,5 @@
 """模型工厂 - 动态创建不同厂商的摘要模型与绑定工具的 Agent 模型。"""
+import json
 from os import getenv
 
 import httpx
@@ -8,6 +9,63 @@ from app.logger.account_logging import logger
 from app.tools.registry import CHAT_TOOLS
 
 CHAT_MODEL_TIMEOUT_SECONDS = 60
+_SAFE_TONGYI_CLASSES: dict[type, type] = {}
+
+
+def _subtract_prefix(curr: str, prev: str) -> str:
+    if prev and curr.startswith(prev):
+        return curr[len(prev):]
+    return curr
+
+
+def _safe_tongyi_class(base_cls: type) -> type:
+    """修补 ChatTongyi 在多工具并行流式输出时的增量差分越界与前缀替换缺陷。"""
+    cached = _SAFE_TONGYI_CLASSES.get(base_cls)
+    if cached is not None:
+        return cached
+
+    class _SafeChatTongyi(base_cls):
+        def subtract_client_response(self, resp, prev_resp):
+            resp_copy = json.loads(json.dumps(resp))
+            choices = (resp_copy.get('output') or {}).get('choices') or []
+            prev_resp_copy = json.loads(json.dumps(prev_resp))
+            prev_choices = (prev_resp_copy.get('output') or {}).get('choices') or []
+            if not choices or not prev_choices:
+                return resp_copy
+
+            message = choices[0].get('message') or {}
+            prev_message = prev_choices[0].get('message') or {}
+
+            if isinstance(message.get('content'), str) and isinstance(prev_message.get('content'), str):
+                message['content'] = _subtract_prefix(message['content'], prev_message['content'])
+            if isinstance(message.get('reasoning_content'), str) and isinstance(prev_message.get('reasoning_content'), str):
+                message['reasoning_content'] = _subtract_prefix(
+                    message['reasoning_content'],
+                    prev_message['reasoning_content'],
+                )
+
+            tool_calls = message.get('tool_calls')
+            prev_tool_calls = prev_message.get('tool_calls') or []
+            if isinstance(tool_calls, list):
+                for index, tool_call in enumerate(tool_calls):
+                    if not isinstance(tool_call, dict):
+                        continue
+                    function = tool_call.get('function')
+                    if not isinstance(function, dict) or index >= len(prev_tool_calls):
+                        continue
+                    prev_call = prev_tool_calls[index]
+                    prev_function = prev_call.get('function') if isinstance(prev_call, dict) else None
+                    if not isinstance(prev_function, dict):
+                        continue
+                    if isinstance(function.get('name'), str) and isinstance(prev_function.get('name'), str):
+                        function['name'] = _subtract_prefix(function['name'], prev_function['name'])
+                    if isinstance(function.get('arguments'), str) and isinstance(prev_function.get('arguments'), str):
+                        function['arguments'] = _subtract_prefix(function['arguments'], prev_function['arguments'])
+
+            return resp_copy
+
+    _SAFE_TONGYI_CLASSES[base_cls] = _SafeChatTongyi
+    return _SafeChatTongyi
 
 
 def create_model(model_merchant, api_key, model_name, temperature, max_tokens=None, *, base_url: str,
@@ -40,12 +98,13 @@ def create_model(model_merchant, api_key, model_name, temperature, max_tokens=No
         )
     if adapter == 'dashscope':
         from langchain_community.chat_models import ChatTongyi
+        tongyi_cls = _safe_tongyi_class(ChatTongyi) if isinstance(ChatTongyi, type) else ChatTongyi
         client_options = {}
         options['base_address'] = base_url
         if validation_timeout is not None:
             options['request_timeout'] = validation_timeout
             client_options['max_retries'] = 1
-        return ChatTongyi(model=model_name, dashscope_api_key=api_key, model_kwargs=options,
+        return tongyi_cls(model=model_name, dashscope_api_key=api_key, model_kwargs=options,
                           **client_options)
     raise ValueError('不支持的模型接口协议')
 
