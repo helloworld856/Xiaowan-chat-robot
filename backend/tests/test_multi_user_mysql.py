@@ -185,36 +185,32 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(profile['avatar_id'], 'bear')
 
     def test_existing_account_preferences_migrate_on_first_read(self):
-        from app import application as main
-        from app.accounts.auth_service import hash_password
-        from app.accounts.profile import ProfileStore
         from app.accounts.repository import SQLAccountStore
-        from app.config.system_config import DefaultsConfig, SystemConfig
+        from app.accounts.auth_service import hash_password
         from app.database.schema import initialize_schema
-        from app.llm.legacy_settings import SettingsStore
+        from app.accounts.profile import Profile, ProfileStore
+        from app.accounts.preferences import Preferences, UserPreferencesStore
+        from app.accounts.directory import UserDirectoryStore
 
         pool, _, _ = self.make_database()
         initialize_schema(pool)
         accounts = SQLAccountStore(pool)
-        accounts.initialize_admin(hash_password('Admin!2026'))
-        member = accounts.register('ExistingUser', hash_password('Member!2026'))
-        with pool.connection() as connection, connection.cursor() as cursor:
-            cursor.execute("INSERT INTO user_preferences (user_id, send_shortcut) VALUES (%s, 'ctrl_enter')",
-                           (member.id,))
-            connection.commit()
-
+        user = accounts.register('Legacy_User', hash_password('test only'))
+        legacy = UserPreferencesStore(pool)
+        legacy.import_legacy(user.id, Preferences(send_shortcut='ctrl_enter'))
         with tempfile.TemporaryDirectory(dir=ROOT / 'tests') as directory:
-            folder = Path(directory)
-            profiles = ProfileStore(folder / 'users')
-            config = SystemConfig(defaults=DefaultsConfig(theme='theme3', send_shortcut='enter'))
-            with patch.object(main, 'settings_store', SettingsStore(folder / 'settings.json')):
-                app = main.build_application(pool, profiles, folder, config_root=folder, system_config=config)
-                preferences = app.state.preferences.get(member.id)
-                self.assertEqual(preferences.send_shortcut, 'ctrl_enter')
-                self.assertEqual(preferences.theme, 'theme0')
-                saved_path = profiles.root / 'ExistingUser' / 'preferences.json'
-                self.assertEqual(json.loads(saved_path.read_text(encoding='utf-8')),
-                                 {'send_shortcut': 'ctrl_enter', 'theme': 'theme0', 'chat_font_size': 'standard'})
+            profiles = ProfileStore(Path(directory) / 'profiles')
+            data = UserDirectoryStore(profiles, legacy)
+            profiles.update(user.id, Profile(nickname='旧资料', avatar_id='fox'))
+            before = profiles.path_for(user.id).read_bytes()
+            self.assertFalse(data.preferences.path_for(user.id).exists())
+
+            self.assertEqual(data.preferences.get(user.id).send_shortcut, 'ctrl_enter')
+            self.assertTrue(data.preferences.path_for(user.id).exists())
+            self.assertEqual(profiles.path_for(user.id).read_bytes(), before)
+            data.preferences.update(user.id, Preferences())
+            self.assertEqual(data.preferences.get(user.id).send_shortcut, 'enter')
+            self.assertEqual(legacy.find(user.id).send_shortcut, 'ctrl_enter')
 
     async def test_migration_account_isolation_concurrent_streams_and_restart(self):
         import httpx
