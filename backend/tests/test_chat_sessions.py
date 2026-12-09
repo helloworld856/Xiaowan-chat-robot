@@ -1,16 +1,32 @@
 import asyncio
+import json
 import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from _imports import BACKEND_ROOT as ROOT
-
-
 from app.accounts.models import User
 
 FIRST_USER = User(1, 'First', 'admin')
 SECOND_USER = User(2, 'Second', 'admin')
+
+
+def parse_sse_frames(raw_text: str) -> list[tuple[str, dict]]:
+    frames = []
+    for block in raw_text.split('\n\n'):
+        block = block.strip()
+        if not block:
+            continue
+        event_name = 'message'
+        data_lines = []
+        for line in block.splitlines():
+            if line.startswith('event:'):
+                event_name = line[6:].strip()
+            elif line.startswith('data:'):
+                data_lines.append(line[5:].strip())
+        frames.append((event_name, json.loads('\n'.join(data_lines))))
+    return frames
 
 
 class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
@@ -42,7 +58,6 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.release.set()
                 await first
 
-    # 测试调用方取消后，实际处理线程仍保有账号执行权。
     async def test_cancellation_keeps_account_busy_until_worker_finishes(self):
         from app.chat.errors import ChatNotStarted
         entered = threading.Event()
@@ -75,14 +90,14 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.sessions.send(FIRST_USER, 'next'), 'next')
             self.assertEqual(calls, ['first', 'next'])
 
-    async def test_maintenance_discards_cached_runtime_and_blocks_new_turns_for_the_account(self):
+    async def test_maintenance_discards_cached_memories_and_blocks_new_turns_for_the_account(self):
         from app.chat.errors import ChatNotStarted
 
-        runtimes = []
+        seen_counts = []
 
         def run(self_, entry, user, text):
-            runtimes.append(entry.runtime)
-            entry.runtime = user.username
+            seen_counts.append(len(entry.memories))
+            entry.memories[99] = SimpleNamespace(conversation_id=99)
             return text
 
         with patch.object(type(self.sessions), '_run', run):
@@ -92,7 +107,7 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
                     await self.sessions.send(FIRST_USER, 'blocked')
                 self.assertEqual(await self.sessions.send(SECOND_USER, 'other'), 'other')
             await self.sessions.send(FIRST_USER, 'after')
-        self.assertEqual(runtimes, [None, None, None])
+        self.assertEqual(seen_counts, [0, 0, 0])
 
     async def test_global_and_account_queue_limits(self):
         from app.chat.errors import ChatNotStarted
@@ -187,72 +202,77 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
                 if shutdown is not None:
                     await shutdown
 
-    async def test_failed_initialization_can_be_retried(self):
-        from app.chat.state import create_initial_state
-        graph = SimpleNamespace(invoke=lambda state, config: state)
-        runtime = SimpleNamespace(graph=graph, state=create_initial_state())
+    async def test_failed_memory_load_can_be_retried(self):
+        calls = 0
+
+        def runner(text, memory, agents, **kwargs):
+            return {'saved': True, 'conversation': {'id': 7, 'title': 'T', 'created_at': 1, 'updated_at': 1},
+                    'turn': {'turn_index': 0, 'user': text, 'answer': 'ok', 'parts': [], 'created_at': 1},
+                    'memory': memory}
+
+        self.sessions._runner = runner
+        fake_mem = SimpleNamespace(conversation_id=7, refresh_if_needed=lambda: None)
+
+        def load_mem(entry, uid, cid):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OSError('DB down')
+            return fake_mem
+
         with (
-            patch.object(type(self.sessions), '_snapshot_agents', return_value=(1, 2, 3)),
-            patch.object(type(self.sessions), '_initialize', side_effect=[OSError('DB down'), runtime]) as build,
+            patch.object(type(self.sessions), '_snapshot_agents', return_value=(object(), object())),
+            patch.object(type(self.sessions), '_get_or_load_memory', side_effect=load_mem),
         ):
             with self.assertRaises(OSError):
-                await self.sessions.send(FIRST_USER, 'first attempt')
-            result = await self.sessions.send(FIRST_USER, 'retry')
-            self.assertEqual(result['user_input'], 'retry')
-            self.assertEqual(build.call_count, 2)
+                await self.sessions.send(FIRST_USER, 'first attempt', conversation_id=7)
+            result = await self.sessions.send(FIRST_USER, 'retry', conversation_id=7)
+            self.assertEqual(result['turn']['user'], 'retry')
+            self.assertEqual(calls, 2)
 
 
-class ChatStateTests(unittest.TestCase):
-    def test_initial_state_has_independent_nested_values(self):
-        from app.chat.state import create_initial_state
-        first = create_initial_state(1)
-        second = create_initial_state(7)
-        first['message']['assistant'].append('private')
-        first['analysis_result']['intent'] = 'private'
-        self.assertEqual(second['message']['assistant'], [])
-        self.assertEqual(second['message']['conversation_round'], 7)
-        self.assertEqual(second['analysis_result'], {})
-
-
-class ChatRequestTests(unittest.IsolatedAsyncioTestCase):
-    async def test_chat_rejects_blank_and_oversized_input_before_scheduling(self):
+class ChatStreamRequestTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_rejects_blank_oversized_and_missing_conversation_with_json_before_sse(self):
         from fastapi import FastAPI
         from httpx import ASGITransport, AsyncClient
-        from app.api.chat import router
-        from app.config.system_config import SystemConfig
+        from app.api.chat import router as chat_router
+        from app.chat.errors import ChatNotStarted
+        from app.chat.scheduler import ChatSessions
+        from app.config.system_config import ChatConfig, SystemConfig
 
-        calls = []
-
-        async def send(user, text):
-            self.assertEqual(user.id, 42)
-            calls.append(text)
-            return {'ai_response': ['回复'], 'message': {'conversation_round': 1}, 'saved': text != '晚'}
-
+        sessions = ChatSessions(None)
+        self.addAsyncCleanup(sessions.drain)
         app = FastAPI()
-        app.state.system_config = SystemConfig(chat={'max_message_chars': 4})
-        app.state.chat = SimpleNamespace(send=send)
-        app.include_router(router)
+        app.state.system_config = SystemConfig(chat=ChatConfig(max_message_chars=4))
+        app.state.chat = sessions
+        app.include_router(chat_router)
 
         @app.middleware('http')
         async def authenticate(request, call_next):
-            request.state.user = SimpleNamespace(id=42)
+            request.state.user = FIRST_USER
             return await call_next(request)
 
-        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
-            for text in ('', ' \n\t', '晚' * 5):
-                with self.subTest(length=len(text)):
-                    response = await client.post('/chat', json={'user_input': text})
-                    self.assertEqual(response.status_code, 422)
-                    self.assertEqual(response.json()['detail']['code'], 'CHAT_NOT_STARTED')
-            response = await client.post('/chat', json={'user_input': ' 😀晚 '})
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()['conversation_round'], 1)
-            response = await client.post('/chat', json={'user_input': '晚'})
-            self.assertEqual(response.json(), {'response': ['回复'], 'conversation_round': None, 'saved': False})
-        self.assertEqual(calls, [' 😀晚 ', '晚'])
+        with patch.object(ChatSessions, '_snapshot_agents', return_value=(object(), object())):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+                for text in ('', '   \n\t ', '12345', '😀' * 5):
+                    with self.subTest(text=repr(text)):
+                        response = await client.post('/chat/stream', json={'user_input': text, 'turn_id': 't1'})
+                        self.assertEqual(response.status_code, 422)
+                        self.assertEqual(response.json()['detail']['code'], 'CHAT_NOT_STARTED')
 
+                invalid_conv = await client.post(
+                    '/chat/stream', json={'user_input': '你好', 'conversation_id': 0, 'turn_id': 't2'},
+                )
+                self.assertEqual(invalid_conv.status_code, 404)
+                self.assertEqual(invalid_conv.json()['detail']['code'], 'CHAT_NOT_STARTED')
 
-    async def test_cancel_discards_in_flight_turn_without_saving(self):
+        with patch.object(ChatSessions, '_snapshot_agents', side_effect=ChatNotStarted(503, '模型未就绪')):
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+                unready = await client.post('/chat/stream', json={'user_input': '你好', 'turn_id': 't3'})
+                self.assertEqual(unready.status_code, 503)
+                self.assertEqual(unready.json()['detail']['code'], 'CHAT_NOT_STARTED')
+
+    async def test_sse_stream_emits_ordered_events_and_cancel_discards_turn_without_saving(self):
         from fastapi import FastAPI
         from httpx import ASGITransport, AsyncClient
         from app.api.chat import router as chat_router
@@ -260,26 +280,52 @@ class ChatRequestTests(unittest.IsolatedAsyncioTestCase):
         from app.chat.scheduler import ChatSessions
         from app.config.system_config import SystemConfig
 
-        sessions = ChatSessions(None, max_running=2, max_waiting=2, wait_timeout=1.0)
-        self.addAsyncCleanup(sessions.drain)
         tool_entered = threading.Event()
         release_tool = threading.Event()
         self.addCleanup(release_tool.set)
-        saved_rounds = []
+        saved_inputs = []
 
-        def run(self_, entry, user, text):
+        def fake_runner(text, memory, agents, *, emit=None, before_commit=None, **kwargs):
             check_cancelled()
+            if emit is not None:
+                emit('token', {'text': '正在查询'})
+                emit('tool_start', {'id': 'c1', 'name': 'get_weather', 'args': {'city': '杭州'}})
             if text == 'cancel-me':
                 tool_entered.set()
                 release_tool.wait(3)
-            check_cancelled()
-            saved_rounds.append(text)
+            if text == 'late-cancel':
+                if before_commit is not None:
+                    before_commit()
+                tool_entered.set()
+                release_tool.wait(3)
+            elif before_commit is not None:
+                before_commit()
+            else:
+                check_cancelled()
+            if emit is not None:
+                emit('tool_end', {'id': 'c1', 'name': 'get_weather', 'status': 'ok', 'output': '晴 20°C'})
+                emit('token', {'text': '\n杭州今天晴。'})
+            saved_inputs.append(text)
+            parts = [
+                {'type': 'text', 'text': '正在查询'},
+                {'type': 'tool', 'id': 'c1', 'name': 'get_weather', 'args': {'city': '杭州'}, 'status': 'ok', 'output': '晴 20°C'},
+                {'type': 'text', 'text': '\n杭州今天晴。'},
+            ]
             return {
-                'ai_response': ['晴天回复'],
-                'message': {'conversation_round': 0, 'user': text, 'assistant': ['晴天回复'], 'created_at': 1764150000500},
                 'saved': True,
+                'conversation': {'id': 12, 'title': '查杭州天气', 'created_at': 1000, 'updated_at': 1000},
+                'turn': {
+                    'turn_index': 0,
+                    'user': text,
+                    'answer': '正在查询\n杭州今天晴。',
+                    'parts': parts,
+                    'created_at': 1000,
+                },
+                'memory': None,
             }
 
+        sessions = ChatSessions(None, runner=fake_runner, max_running=2, max_waiting=2, wait_timeout=1.0)
+        self.addAsyncCleanup(sessions.drain)
         app = FastAPI()
         app.state.system_config = SystemConfig()
         app.state.chat = sessions
@@ -290,26 +336,45 @@ class ChatRequestTests(unittest.IsolatedAsyncioTestCase):
             request.state.user = FIRST_USER
             return await call_next(request)
 
-        with patch.object(ChatSessions, '_run', run):
+        with patch.object(ChatSessions, '_snapshot_agents', return_value=(object(), object())):
             async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
-                completed = await client.post('/chat', json={'user_input': '查杭州天气', 'turn_id': 'turn_ok'})
+                completed = await client.post(
+                    '/chat/stream', json={'user_input': '查杭州天气', 'conversation_id': None, 'turn_id': 'turn_ok'},
+                )
                 self.assertEqual(completed.status_code, 200)
-                self.assertEqual(completed.json(), {
-                    'response': ['晴天回复'],
-                    'conversation_round': 0,
-                    'saved': True,
-                    'created_at': 1764150000500,
-                })
+                self.assertIn('text/event-stream', completed.headers['content-type'])
+                self.assertEqual(completed.headers.get('x-accel-buffering'), 'no')
+                frames = parse_sse_frames(completed.text)
+                self.assertEqual([name for name, _ in frames], [
+                    'start', 'token', 'tool_start', 'tool_end', 'token', 'done',
+                ])
+                self.assertEqual(frames[0][1], {'conversation_id': None, 'turn_id': 'turn_ok'})
+                self.assertEqual(frames[-1][1]['conversation']['id'], 12)
+                self.assertTrue(frames[-1][1]['saved'])
 
-                # 进行中的请求取消后返回 499 CHAT_CANCELLED，且不写入记录
                 in_flight = asyncio.create_task(
-                    client.post('/chat', json={'user_input': 'cancel-me', 'turn_id': 'turn_cancel'})
+                    client.post('/chat/stream', json={'user_input': 'cancel-me', 'turn_id': 'turn_cancel'}),
                 )
                 self.assertTrue(await asyncio.to_thread(tool_entered.wait, 3))
                 cancel_res = await client.post('/chat/cancel', json={'turn_id': 'turn_cancel'})
                 self.assertEqual(cancel_res.json(), {'ok': True, 'cancelled': True})
                 release_tool.set()
                 cancelled_res = await in_flight
-                self.assertEqual(cancelled_res.status_code, 499)
-                self.assertEqual(cancelled_res.json()['detail']['code'], 'CHAT_CANCELLED')
-                self.assertEqual(saved_rounds, ['查杭州天气'])
+                self.assertEqual(cancelled_res.status_code, 200)
+                cancelled_frames = parse_sse_frames(cancelled_res.text)
+                self.assertEqual(cancelled_frames[-1], ('cancelled', {}))
+                self.assertEqual(saved_inputs, ['查杭州天气'])
+
+                # 一旦进入落库阶段（before_commit 已获取），迟到的取消请求返回 cancelled=False 且正常返回 done。
+                tool_entered.clear()
+                release_tool.clear()
+                committing_req = asyncio.create_task(
+                    client.post('/chat/stream', json={'user_input': 'late-cancel', 'turn_id': 'turn_committed'}),
+                )
+                self.assertTrue(await asyncio.to_thread(tool_entered.wait, 3))
+                late_cancel = await client.post('/chat/cancel', json={'turn_id': 'turn_committed'})
+                self.assertEqual(late_cancel.json(), {'ok': True, 'cancelled': False})
+                release_tool.set()
+                committed_res = await committing_req
+                self.assertEqual(parse_sse_frames(committed_res.text)[-1][0], 'done')
+                self.assertEqual(saved_inputs, ['查杭州天气', 'late-cancel'])

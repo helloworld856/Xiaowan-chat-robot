@@ -401,7 +401,7 @@ class ConfigFileTests(unittest.TestCase):
               patch('app.application.SQLAccountStore') as accounts,
               patch('app.application.initialize_schema'), patch('app.application.reset_chat_history') as reset,
               patch('app.accounts.preferences.UserPreferencesStore.find', return_value=None),
-              patch('app.llm.factory.create_agents', return_value=(object(), object(), object())) as agents):
+              patch('app.llm.factory.create_agents', return_value=(object(), object())) as agents):
             accounts.return_value.get_admin.return_value = User(12, 'admin', 'admin')
             app = build_application(db, ProfileStore(self.root / 'user_data'), legacy,
                                     chat_config=ChatConfig(concurrency=6, queue_size=10, queue_timeout=3,
@@ -437,7 +437,7 @@ class ConfigFileTests(unittest.TestCase):
               patch('app.application.initialize_schema'), patch('app.application.reset_chat_history'),
               patch('app.accounts.preferences.UserPreferencesStore.find', return_value=None),
               patch('app.accounts.preferences.UserPreferencesStore.import_legacy') as import_preferences,
-              patch('app.llm.factory.create_agents', return_value=(object(), object(), object())) as agents):
+              patch('app.llm.factory.create_agents', return_value=(object(), object())) as agents):
             accounts.return_value.get_admin.return_value = User(12, 'admin', 'admin')
             profiles = ProfileStore(self.root / 'user_data')
             app = build_application(MagicMock(), profiles, legacy, system_config=config)

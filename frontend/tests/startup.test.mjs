@@ -36,10 +36,14 @@ function startupHarness(t, loadPersona = async () => persona, savedPreferences =
     const app = mountComponent(new URL('../src/App.vue', import.meta.url), {
         imports: {
             './components/AccountMenu.vue': {__esModule: true, default: component('test-menu', reset, props => props.displayName)},
-            './components/AppDialogs.vue': {__esModule: true, default: component('test-alerts', reset)},
+            './components/AppDialogs.vue': {__esModule: true, default: component('test-alerts', () => ({
+                reset() {},
+                showAlert() {},
+                async confirmAction() { return null; },
+            }))},
             './components/AuthScreen.vue': {__esModule: true, default: component('test-login', empty)},
             './components/ChatWorkspace.vue': {__esModule: true, default: component('test-chat', () => ({
-                async loadHistory() { calls.push('history'); },
+                async loadConversations() { calls.push('conversations'); },
                 reset() { calls.push('reset-chat'); }
             }), props => [String(props.ready), props.profile?.avatar_url, props.persona?.BOT_AVATAR, props.shortcut].join('|'))},
             './components/ProfileDialog.vue': {__esModule: true, default: component('test-profile', emit => ({
@@ -81,7 +85,7 @@ test('startup loads profile before persona and applies server preferences withou
     assert.equal(app.element('app-shell').props.hidden, true);
     await app.login();
     await nextTick();
-    assert.deepEqual(app.calls, ['profile', 'persona', 'settings', 'history']);
+    assert.deepEqual(app.calls, ['profile', 'persona', 'settings', 'conversations']);
     assert.equal(app.element('test-menu').text, 'Saved nickname');
     assert.equal(app.element('test-chat').text, 'true|/avatars/system/fox.png|/avatars/xiaowan.png|ctrl_enter');
     assert.equal(app.document.title, '小晚');

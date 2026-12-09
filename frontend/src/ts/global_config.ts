@@ -7,18 +7,48 @@ export interface ModelInfo {
 export interface PersonaInfo {
     BOT_AVATAR: string;
     BOT_NAME: string;
-    BOT_BIRTHDAY: string;
-    BOT_BIRTHPLACE: string;
     USER_AVATAR: string;
 }
 
-// 回复列表对应逐条显示的气泡，轮次与保存状态用于历史对账。
-export interface ChatResponse {
-    response: string[];
-    conversation_round: number | null;
-    saved: boolean;
-    created_at?: number | null;
+export interface Conversation {
+    id: number;
+    title: string;
+    created_at: number;
+    updated_at: number;
 }
+
+export interface TextPart {
+    type: 'text';
+    text: string;
+}
+
+export interface ToolPart {
+    type: 'tool';
+    id: string;
+    name: string;
+    args: Record<string, unknown>;
+    status: 'running' | 'ok' | 'error';
+    output: string;
+}
+
+export type Part = TextPart | ToolPart;
+
+export interface Turn {
+    turn_index: number;
+    user: string;
+    answer: string;
+    parts: Part[];
+    created_at: number;
+}
+
+export type ChatStreamEvent =
+    | {event: 'start'; data: {conversation_id: number | null; turn_id: string}}
+    | {event: 'token'; data: {text: string}}
+    | {event: 'tool_start'; data: {id: string; name: string; args: Record<string, unknown>}}
+    | {event: 'tool_end'; data: {id: string; name: string; status: 'ok' | 'error'; output: string}}
+    | {event: 'done'; data: {saved: boolean; conversation: Conversation | null; turn: Turn}}
+    | {event: 'error'; data: {message: string}}
+    | {event: 'cancelled'; data: Record<string, unknown>};
 
 export interface InputLimits {
     password_min_length: number;
@@ -34,11 +64,3 @@ export const inputLimits: InputLimits = {
     max_nickname_chars: 32,
     max_message_chars: 8000
 };
-
-//历史对话表中每个元素的接口
-export interface ConversationItem {
-    conversation_round: number;
-    user: string;
-    assistant: string[];  // 多条助手回复
-    created_at?: number | null;
-}

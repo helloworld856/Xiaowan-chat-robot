@@ -33,8 +33,8 @@ class SettingsAPITests(unittest.TestCase):
         self.store = AdminModelStore(Path(self.directory.name) / '.env', catalog)
         self.model_path = self.store.path
         personal_models = PersonalModelStore(Path(self.directory.name) / 'users', catalog)
-        self.old_agents = (object(), object(), object())
-        self.new_agents = (object(), object(), object())
+        self.old_agents = (object(), object())
+        self.new_agents = (object(), object())
         self.runtime = AdminModelRuntime()
         self.previous = ModelSettings(model_merchant='deepseek', model_name='previous')
         self.runtime.publish(self.previous, self.old_agents)

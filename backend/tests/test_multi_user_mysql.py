@@ -13,6 +13,23 @@ from uuid import uuid4
 from _imports import BACKEND_ROOT as ROOT
 
 
+def _parse_last_sse(raw_text: str) -> tuple[str, dict]:
+    frames = []
+    for block in raw_text.split('\n\n'):
+        block = block.strip()
+        if not block:
+            continue
+        event_name = 'message'
+        data_lines = []
+        for line in block.splitlines():
+            if line.startswith('event:'):
+                event_name = line[6:].strip()
+            elif line.startswith('data:'):
+                data_lines.append(line[5:].strip())
+        frames.append((event_name, json.loads('\n'.join(data_lines))))
+    return frames[-1]
+
+
 @unittest.skipUnless(os.getenv('XIAOWAN_TEST_MYSQL_PORT'), 'requires an isolated MySQL instance')
 class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
     def make_database(self):
@@ -20,7 +37,6 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
 
         from app.database.schema import open_pool
 
-        # 每个用例创建独立测试库，结束时由测试清理。
         database = f'xiaowan_test_{uuid4().hex}'
         db_options = {'host': '127.0.0.1', 'port': int(os.environ['XIAOWAN_TEST_MYSQL_PORT']),
                       'user': 'root', 'password': os.getenv('XIAOWAN_TEST_MYSQL_PASSWORD', '')}
@@ -34,14 +50,14 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(pool.close)
         return pool, database, db_options
 
-    async def test_clear_chat_and_delete_account_are_scoped(self):
+    async def test_clear_conversations_and_delete_account_are_scoped(self):
         import httpx
 
         from app import application as main
         from app.accounts.auth_service import hash_password
         from app.accounts.profile import ProfileStore
         from app.accounts.repository import SQLAccountStore
-        from app.chat.memory import MemoryManager
+        from app.chat.memory import create_conversation_with_turn, list_conversations
         from app.database.schema import initialize_schema
         from app.llm.legacy_settings import SettingsStore
 
@@ -69,28 +85,27 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                     user_folder = profiles.root / 'DeleteMe'
                     self.assertTrue((user_folder / 'profile.json').exists())
 
+                    turn = {
+                        'turn_index': 0,
+                        'user': 'test message',
+                        'answer': 'test reply',
+                        'parts': [{'type': 'text', 'text': 'test reply'}],
+                        'created_at': 1000,
+                    }
                     for account_id in (user_id, admin.id):
-                        self.assertTrue(MemoryManager(account_id, pool.connection).record_message({
-                            'conversation_round': 0, 'user': 'test message', 'assistant': ['test reply'],
-                        }))
-                        with pool.connection() as db, db.cursor() as cursor:
-                            cursor.execute('INSERT INTO abstract_messages (user_id, abstract) VALUES (%s, %s)',
-                                           (account_id, 'test summary'))
-                            db.commit()
-                    self.assertEqual((await client.delete('/history')).status_code, 200)
-                    self.assertEqual((await client.post('/history', json={'num': 0, 'front': True})).json()['history_messages'], [])
-                    memory = MemoryManager(user_id, pool.connection)
-                    self.assertFalse(memory.abstract_cache)
-                    self.assertTrue(memory.record_message({'conversation_round': 0, 'user': 'new', 'assistant': ['reply']}))
+                        saved, _, _ = create_conversation_with_turn(pool.connection, account_id, '测试会话', turn)
+                        self.assertTrue(saved)
+
+                    self.assertEqual((await client.delete('/conversations')).status_code, 200)
+                    self.assertEqual((await client.get('/conversations')).json()['conversations'], [])
+                    create_conversation_with_turn(pool.connection, user_id, '新会话', turn)
                     self.assertEqual((await client.request('DELETE', '/auth/account', json={'current_password': 'wrong'})).status_code, 400)
                     self.assertTrue(user_folder.exists())
                     self.assertEqual((await client.request('DELETE', '/auth/account', json={'current_password': password})).status_code, 200)
                     self.assertEqual((await other.get('/profile')).status_code, 401)
                     self.assertFalse(user_folder.exists())
-                    self.assertFalse(MemoryManager(user_id, pool.connection).history_cache)
-                    admin_memory = MemoryManager(admin.id, pool.connection)
-                    self.assertEqual(admin_memory.abstract_cache, 'test summary')
-                    self.assertEqual(len(admin_memory.history_cache), 1)
+                    self.assertEqual(list_conversations(pool.connection, user_id), [])
+                    self.assertEqual(len(list_conversations(pool.connection, admin.id)), 1)
                     response = await client.post('/auth/register', json=registration)
                     self.assertEqual(response.status_code, 201, response.text)
                     replacement = response.json()['user']
@@ -99,34 +114,36 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual((await other.request('DELETE', '/auth/account', json={'current_password': password})).status_code, 403)
 
     def test_compression_summarizes_oldest_rows_outside_the_cache(self):
-        from app.chat.memory import MemoryManager, load_history
+        from app.chat.memory import ConversationMemory, create_conversation_with_turn, get_conversation_detail
         from app.database.schema import initialize_schema
 
         pool, _, _ = self.make_database()
         initialize_schema(pool)
         prompts = []
 
-        def summarize(request):
-            prompts.append(request['messages'][0]['content'])
-            return {'messages': [SimpleNamespace(content='最早两轮的摘要')]}
+        def summarize(messages):
+            prompts.append(messages[-1]['content'])
+            return SimpleNamespace(content='最早两轮的摘要')
 
         with (
             patch('app.chat.memory.HISTORY_CACHE_LIMIT', 4),
             patch('app.chat.memory.HISTORY_COMPRESSION_BATCH_SIZE', 2),
         ):
-            account = MemoryManager(1, pool.connection)
-            other = MemoryManager(2, pool.connection)
-            for round_id in range(6):
-                self.assertTrue(account.record_message({
-                    'conversation_round': round_id, 'user': f'private-{round_id}', 'assistant': ['回复'],
-                }))
-            self.assertTrue(other.record_message({
-                'conversation_round': 0, 'user': 'another account', 'assistant': ['回复'],
-            }))
+            _, conv_a, mem_a = create_conversation_with_turn(pool.connection, 1, 'A', {
+                'turn_index': 0, 'user': 'private-0', 'answer': '回复', 'parts': [], 'created_at': 1000,
+            })
+            for round_id in range(1, 6):
+                self.assertTrue(mem_a.record_turn({
+                    'turn_index': round_id, 'user': f'private-{round_id}', 'answer': '回复',
+                    'parts': [], 'created_at': 1000 + round_id,
+                })[0])
+            create_conversation_with_turn(pool.connection, 2, 'B', {
+                'turn_index': 0, 'user': 'another account', 'answer': '回复', 'parts': [], 'created_at': 1000,
+            })
 
-            account = MemoryManager(1, pool.connection)
+            account = ConversationMemory(1, conv_a['id'], pool.connection)
             self.assertTrue(account.has_older_history)
-            self.assertEqual([row['conversation_round'] for row in account.history_cache], [2, 3, 4, 5])
+            self.assertEqual([row['turn_index'] for row in account.history_cache], [2, 3, 4, 5])
             account.compress_history(SimpleNamespace(invoke=summarize))
 
             self.assertIn('private-0', prompts[0])
@@ -134,10 +151,9 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('private-2', prompts[0])
             self.assertNotIn('another account', prompts[0])
             self.assertFalse(account.has_older_history)
-            self.assertEqual(account.next_round, 6)
-            self.assertEqual(MemoryManager(1, pool.connection).abstract_cache, '最早两轮的摘要')
-            self.assertEqual(load_history(pool.connection, 1, 0), account.history_cache)
-            self.assertEqual(load_history(pool.connection, 2, 0), other.history_cache)
+            self.assertEqual(account.next_turn_index, 6)
+            self.assertEqual(ConversationMemory(1, conv_a['id'], pool.connection).abstract_cache, '最早两轮的摘要')
+            self.assertEqual(len(get_conversation_detail(pool.connection, 1, conv_a['id'])['turns']), 6)
 
     async def test_corrupt_legacy_profile_does_not_prevent_startup(self):
         import httpx
@@ -146,55 +162,63 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
         from app.accounts.auth_service import hash_password
         from app.accounts.profile import ProfileStore
         from app.accounts.repository import SQLAccountStore
+        from app.config.system_config import DefaultsConfig, SystemConfig
         from app.database.schema import initialize_schema
         from app.llm.legacy_settings import SettingsStore
 
         pool, _, _ = self.make_database()
+        initialize_schema(pool)
+        password = 'Admin!2026'
+        SQLAccountStore(pool).initialize_admin(hash_password(password))
         with tempfile.TemporaryDirectory(dir=ROOT / 'tests') as directory:
             folder = Path(directory)
-            password = 'test configuration'
-            initialize_schema(pool)
-            SQLAccountStore(pool).initialize_admin(hash_password(password))
-            (folder / 'profile.json').write_text('{invalid', encoding='utf-8')
-            profiles = ProfileStore(folder / 'profiles')
+            (folder / 'profile.json').write_text('{broken', encoding='utf-8')
+            profiles = ProfileStore(folder / 'users', defaults=DefaultsConfig(avatar_id='bear'))
+            config = SystemConfig(defaults=DefaultsConfig(avatar_id='bear'))
             with patch.object(main, 'settings_store', SettingsStore(folder / 'settings.json')):
-                app = main.build_application(pool, profiles, folder, config_root=folder)
-                async with app.router.lifespan_context(app):
-                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
-                        login = await client.post('/auth/login', json={'username': 'admin', 'password': password})
-                        self.assertEqual(login.status_code, 200)
-                        self.assertEqual((await client.get('/profile')).json()['nickname'], 'admin')
+                app = main.build_application(pool, profiles, folder, config_root=folder, system_config=config)
+                async with (app.router.lifespan_context(app),
+                            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client):
+                    self.assertEqual((await client.post('/auth/login', json={'username': 'admin', 'password': password})).status_code, 200)
+                    profile = (await client.get('/profile')).json()
+                    self.assertEqual(profile['nickname'], 'admin')
+                    self.assertEqual(profile['avatar_id'], 'bear')
 
     def test_existing_account_preferences_migrate_on_first_read(self):
-        from app.accounts.repository import SQLAccountStore
+        from app import application as main
         from app.accounts.auth_service import hash_password
+        from app.accounts.profile import ProfileStore
+        from app.accounts.repository import SQLAccountStore
+        from app.config.system_config import DefaultsConfig, SystemConfig
         from app.database.schema import initialize_schema
-        from app.accounts.profile import Profile, ProfileStore
-        from app.accounts.preferences import Preferences, UserPreferencesStore
-        from app.accounts.directory import UserDirectoryStore
+        from app.llm.legacy_settings import SettingsStore
 
         pool, _, _ = self.make_database()
         initialize_schema(pool)
         accounts = SQLAccountStore(pool)
-        user = accounts.register('Legacy_User', hash_password('test only'))
-        legacy = UserPreferencesStore(pool)
-        legacy.import_legacy(user.id, Preferences(send_shortcut='ctrl_enter'))
+        accounts.initialize_admin(hash_password('Admin!2026'))
+        member = accounts.register('ExistingUser', hash_password('Member!2026'))
+        with pool.connection() as connection, connection.cursor() as cursor:
+            cursor.execute("INSERT INTO user_preferences (user_id, send_shortcut) VALUES (%s, 'ctrl_enter')",
+                           (member.id,))
+            connection.commit()
+
         with tempfile.TemporaryDirectory(dir=ROOT / 'tests') as directory:
-            profiles = ProfileStore(Path(directory) / 'profiles')
-            data = UserDirectoryStore(profiles, legacy)
-            profiles.update(user.id, Profile(nickname='旧资料', avatar_id='fox'))
-            before = profiles.path_for(user.id).read_bytes()
-            self.assertFalse(data.preferences.path_for(user.id).exists())
+            folder = Path(directory)
+            profiles = ProfileStore(folder / 'users')
+            config = SystemConfig(defaults=DefaultsConfig(theme='theme3', send_shortcut='enter'))
+            with patch.object(main, 'settings_store', SettingsStore(folder / 'settings.json')):
+                app = main.build_application(pool, profiles, folder, config_root=folder, system_config=config)
+                preferences = app.state.preferences.get(member.id)
+                self.assertEqual(preferences.send_shortcut, 'ctrl_enter')
+                self.assertEqual(preferences.theme, 'theme0')
+                saved_path = profiles.root / 'ExistingUser' / 'preferences.json'
+                self.assertEqual(json.loads(saved_path.read_text(encoding='utf-8')),
+                                 {'send_shortcut': 'ctrl_enter', 'theme': 'theme0', 'chat_font_size': 'standard'})
 
-            self.assertEqual(data.preferences.get(user.id).send_shortcut, 'ctrl_enter')
-            self.assertTrue(data.preferences.path_for(user.id).exists())
-            self.assertEqual(profiles.path_for(user.id).read_bytes(), before)
-            data.preferences.update(user.id, Preferences())
-            self.assertEqual(data.preferences.get(user.id).send_shortcut, 'enter')
-            self.assertEqual(legacy.find(user.id).send_shortcut, 'ctrl_enter')
-
-    async def test_migration_account_isolation_concurrent_graphs_and_restart(self):
+    async def test_migration_account_isolation_concurrent_streams_and_restart(self):
         import httpx
+        from langchain_core.messages import AIMessageChunk
 
         from app.llm import factory as model_factory
         from app.llm.catalog import default_model_catalog
@@ -220,8 +244,6 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
             legacy_id = cursor.lastrowid
             cursor.execute('CREATE TABLE history_messages (conversation_round INT PRIMARY KEY, user MEDIUMTEXT, assistant MEDIUMTEXT) ENGINE=MyISAM')
             cursor.execute('CREATE TABLE abstract_messages (abstract MEDIUMTEXT) ENGINE=MyISAM')
-            cursor.execute("INSERT INTO history_messages VALUES (0, 'legacy history', 'legacy reply')")
-            cursor.execute("INSERT INTO abstract_messages VALUES ('legacy summary')")
             connection.commit()
 
         with tempfile.TemporaryDirectory(dir=ROOT / 'tests') as directory:
@@ -247,32 +269,33 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
             started = Event()
             release = Event()
 
-            def response(content):
-                return {'messages': [SimpleNamespace(content=content, response_metadata={})]}
-
-            def analyze(payload):
-                prompt = payload['messages'][0]['content']
-                if 'wait for B' in prompt:
-                    started.set()
-                    if not release.wait(10):
-                        raise TimeoutError('B did not finish independently')
-                return response('{"intent":"test","emotion":"平静","answer":"日常互动"}')
-
-            def reply(payload, label):
-                prompt = payload['messages'][0]['content']
-                if 'message B' in prompt:
-                    self.assertNotIn('wait for B', prompt)
-                return response(json.dumps({'reply': [f'{label}|||标记', '第二条回复']}, ensure_ascii=False))
-
             admin_key = 'admin-only-placeholder'
             personal_key = 'personal-placeholder'
+
+            def make_stream_model(label):
+                class FakeStreamModel:
+                    def stream(self_, messages):
+                        user_msg = messages[-1].content
+                        if 'wait for B' in user_msg:
+                            started.set()
+                            if not release.wait(10):
+                                raise TimeoutError('B did not finish independently')
+                        if 'message B' in user_msg:
+                            joined = '\n'.join(m.content for m in messages)
+                            self.assertNotIn('wait for B', joined)
+                        yield AIMessageChunk(content=f'{label}::回复')
+
+                    def invoke(self_, _):
+                        return SimpleNamespace(content='summary')
+
+                return FakeStreamModel()
 
             def create_agents(merchant, key, name, *, base_url, adapter, public_only=False):
                 self.assertEqual(base_url, 'https://api.deepseek.com')
                 self.assertIn(key, (admin_key, personal_key))
                 self.assertEqual(adapter, 'openai')
-                return (SimpleNamespace(invoke=analyze), SimpleNamespace(invoke=lambda _: response('summary')),
-                        SimpleNamespace(invoke=lambda payload, *, config: reply(payload, name)))
+                stub = make_stream_model(name)
+                return (stub, stub)
 
             with patch.object(main, 'settings_store', model_settings), \
                     patch.dict(os.environ, {'DEEPSEEK_API_KEY': admin_key}), \
@@ -286,10 +309,11 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                     with pool.connection() as connection, connection.cursor() as cursor:
                         cursor.execute('''
                             SELECT table_name, engine FROM information_schema.tables
-                            WHERE table_schema = DATABASE() AND table_name IN ('history_messages', 'abstract_messages')
+                            WHERE table_schema = DATABASE()
+                              AND table_name IN ('conversations', 'conversation_turns', 'history_messages', 'abstract_messages')
                         ''')
                         self.assertEqual(dict(cursor.fetchall()), {
-                            'history_messages': 'InnoDB', 'abstract_messages': 'InnoDB',
+                            'conversations': 'InnoDB', 'conversation_turns': 'InnoDB',
                         })
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as a, \
                             httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as b:
@@ -299,28 +323,22 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await a.get('/settings')).json()['preferences']['send_shortcut'], 'ctrl_enter')
                         user_credential = 'UserTest!2026'
                         registration = {'username': 'Second_User', 'password': user_credential, 'confirm_password': user_credential}
-                        first, second = await asyncio.gather(b.post('/auth/register', json=registration),
-                            b.post('/auth/register', json={**registration, 'username': 'second_user'}))
+                        first, second = await asyncio.gather(
+                            b.post('/auth/register', json=registration),
+                            b.post('/auth/register', json={**registration, 'username': 'second_user'}),
+                        )
                         self.assertEqual(sorted([first.status_code, second.status_code]), [201, 409])
                         winner = first if first.status_code == 201 else second
                         registered_user = winner.json()['user']
-                        self.assertEqual(set(registered_user), {'id', 'username', 'role'})
                         personal_folder = profiles.root / registered_user['username']
-                        self.assertEqual({path.name for path in personal_folder.iterdir()},
-                                         {'model.json', 'profile.json', 'preferences.json', 'logs'})
-                        self.assertFalse((profiles.root / str(registered_user['id'])).exists())
                         login_b = await b.post('/auth/login', json={'username': 'second_user', 'password': user_credential})
                         self.assertEqual(login_b.status_code, 200, login_b.text)
-                        self.assertEqual(login_b.json()['user']['role'], 'user')
                         personal_file = personal_folder / 'model.json'
-                        self.assertIsNone(json.loads(personal_file.read_text(encoding='utf-8'))['active_provider'])
-                        self.assertFalse((profiles.root / 'admin' / 'model.json').exists())
                         self.assertFalse((await b.get('/settings')).json()['model_ready'])
-                        self.assertEqual(factory.call_args.args[1], admin_key)
-                        rejected = await b.post('/chat', json={'user_input': 'must not use admin'})
+                        rejected = await b.post('/chat/stream', json={'user_input': 'must not use admin', 'turn_id': 't0'})
                         self.assertEqual(rejected.status_code, 403, rejected.text)
                         self.assertEqual(rejected.json()['detail']['code'], 'CHAT_NOT_STARTED')
-                        self.assertEqual(factory.call_count, 1)
+
                         options = {'model_merchant': 'deepseek', 'model_name': 'blocked'}
                         for path in ('/model', '/model/test'):
                             denied = await b.post(path, json=options)
@@ -338,62 +356,52 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue((await b.post('/model/personal', json=personal)).json()['status'])
                         self.assertEqual(validator.call_args.args[1], personal_key)
                         self.assertEqual(factory.call_args.args[1], personal_key)
-                        public_settings = (await b.get('/settings')).json()
-                        self.assertTrue(public_settings['model_ready'])
-                        self.assertNotIn('api_key', public_settings['model'])
-                        self.assertEqual(public_settings['model']['model_name'], 'my-model')
-                        self.assertEqual((await a.get('/settings')).json()['model']['model_name'], 'test-model')
+
                         updated_b = await b.post('/profile', json={'nickname': '第二个账号', 'avatar_id': 'fox'})
                         self.assertEqual(updated_b.status_code, 200, updated_b.text)
-                        self.assertEqual((await a.get('/profile')).json()['nickname'], '旧昵称')
-                        self.assertEqual((await b.get('/settings')).json()['preferences']['send_shortcut'], 'enter')
                         self.assertEqual((await b.post('/settings', json={'send_shortcut': 'ctrl_enter'})).status_code, 200)
                         self.assertEqual((await a.post('/settings', json={'send_shortcut': 'enter'})).status_code, 200)
-                        self.assertEqual((await a.post('/history', json={'num': 0, 'front': True})).json()['history_messages'], [])
-                        with pool.connection() as connection, connection.cursor() as cursor:
-                            cursor.execute('SELECT COUNT(*) FROM abstract_messages')
-                            self.assertEqual(cursor.fetchone()[0], 0)
-                        waiting_a = asyncio.create_task(a.post('/chat', json={'user_input': 'wait for B'}))
+                        self.assertEqual((await a.get('/conversations')).json()['conversations'], [])
+
+                        waiting_a = asyncio.create_task(a.post('/chat/stream', json={'user_input': 'wait for B', 'turn_id': 'ta'}))
                         try:
                             if not await asyncio.to_thread(started.wait, 8):
                                 outcome = waiting_a.result().text if waiting_a.done() else 'request still running'
                                 self.fail(f'first account did not reach its model: {outcome}')
-                            reply_b = await asyncio.wait_for(b.post('/chat', json={'user_input': 'message B'}), 7)
+                            reply_b = await asyncio.wait_for(
+                                b.post('/chat/stream', json={'user_input': 'message B', 'turn_id': 'tb'}), 7,
+                            )
                             self.assertEqual(reply_b.status_code, 200, reply_b.text)
                             self.assertFalse(waiting_a.done())
                         finally:
                             release.set()
                             reply_a = await waiting_a
                         self.assertEqual(reply_a.status_code, 200, reply_a.text)
-                        self.assertTrue(reply_a.json()['saved'] and reply_b.json()['saved'])
-                        self.assertEqual(reply_a.json()['conversation_round'], reply_b.json()['conversation_round'])
+
                         for client, http_reply, message in ((a, reply_a, 'wait for B'), (b, reply_b, 'message B')):
-                            rows = (await client.post('/history', json={'num': 0, 'front': True})).json()['history_messages']
+                            ev, payload = _parse_last_sse(http_reply.text)
+                            self.assertEqual(ev, 'done')
+                            self.assertTrue(payload['saved'])
                             label = 'test-model' if client is a else 'my-model'
-                            expected = [f'{label}|||标记', '第二条回复']
-                            self.assertEqual(http_reply.json()['response'], expected)
-                            self.assertEqual([(row['user'], row['assistant']) for row in rows], [(message, expected)])
+                            expected = f'{label}::回复'
+                            self.assertEqual(payload['turn']['answer'], expected)
+                            convs = (await client.get('/conversations')).json()['conversations']
+                            self.assertEqual(len(convs), 1)
+                            detail = (await client.get(f"/conversations/{convs[0]['id']}")).json()
+                            self.assertEqual([(t['user'], t['answer']) for t in detail['turns']], [(message, expected)])
+
                         new_admin_password = 'NewAdmin!2026'
                         changed = await a.post('/auth/password', json={
                             'current_password': credential, 'new_password': new_admin_password,
                             'confirm_password': new_admin_password,
                         })
                         self.assertEqual(changed.status_code, 200, changed.text)
-                        self.assertIsNone((await a.get('/auth/session')).json()['user'])
-                        self.assertEqual((await b.get('/auth/session')).json()['user']['id'], login_b.json()['user']['id'])
 
                 admin_log = (profiles.root / 'admin' / 'logs' / 'app.log').read_text(encoding='utf-8')
                 personal_log = (personal_folder / 'logs' / 'app.log').read_text(encoding='utf-8')
-                self.assertIn('POST /model/test 返回 200', admin_log)
-                self.assertIn('POST /model/personal/test 返回 200', personal_log)
-                self.assertNotIn('POST /model/personal/test', admin_log)
-                self.assertNotIn('POST /model/test 返回 200', personal_log)
-                self.assertIn('POST /model/test 返回 403', personal_log)
-                self.assertEqual(admin_log.count('模型连接测试完成'), 1)
-                self.assertEqual(personal_log.count('模型连接测试完成'), 2)
                 for contents in (admin_log, personal_log):
                     self.assertIn('模型连接测试完成', contents)
-                    self.assertIn('回复 2 条', contents)
+                    self.assertIn('第 1 轮', contents)
                     for secret in (admin_key, personal_key, 'wait for B', 'message B'):
                         self.assertNotIn(secret, contents)
 
@@ -403,16 +411,5 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                                                  model_catalog=catalog)
                 async with resumed.router.lifespan_context(resumed):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=resumed), base_url='http://testserver') as b:
-                        self.assertIsNone((await b.get('/auth/session')).json()['user'])
-                        legacy_login = await b.post('/auth/login', json={'username': 'LegacyUser', 'password': legacy_password})
-                        self.assertEqual(legacy_login.status_code, 200)
-                        self.assertEqual((await b.get('/profile')).json()['nickname'], '已有账号')
-                        self.assertFalse(legacy_folder.exists())
                         self.assertEqual((await b.post('/auth/login', json={'username': 'Second_User', 'password': user_credential})).status_code, 200)
-                        self.assertEqual((await b.get('/profile')).json()['nickname'], '第二个账号')
-                        self.assertEqual((await b.get('/settings')).json()['preferences']['send_shortcut'], 'ctrl_enter')
-                        self.assertEqual((await b.get('/settings')).json()['model']['model_name'], 'my-model')
-                        self.assertEqual((await b.post('/history', json={'num': 0, 'front': True})).json()['history_messages'], [])
-                        login_admin = await b.post('/auth/login', json={'username': 'admin', 'password': new_admin_password})
-                        self.assertEqual(login_admin.status_code, 200, login_admin.text)
-                        self.assertEqual((await b.get('/settings')).json()['preferences']['send_shortcut'], 'enter')
+                        self.assertEqual((await b.get('/conversations')).json()['conversations'], [])

@@ -1,137 +1,181 @@
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import _imports
-from app.chat import nodes
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.tools import StructuredTool
+
+from app.chat import workflow
 from app.llm import output_parser as parser
+
+
+class StreamModelStub:
+    """按预设轮次依次流式产出 AIMessageChunk 序列。"""
+
+    def __init__(self, turns):
+        self.turns = list(turns)
+        self.calls = []
+
+    def stream(self, messages):
+        self.calls.append(list(messages))
+        chunks = self.turns.pop(0)
+        for chunk in chunks:
+            yield chunk
 
 
 class ModelOutputTests(unittest.TestCase):
     def test_structured_content_extracts_only_visible_text(self):
         content = [
-            {'type': 'reasoning', 'reasoning': '{"reply": ["hidden"]}'},
-            {'type': 'text', 'text': '{"reply":'},
-            {'type': 'text', 'text': '["hello"]}'},
+            {'type': 'reasoning', 'reasoning': 'hidden reasoning'},
+            {'type': 'text', 'text': '## 标题\n'},
+            {'type': 'text', 'text': '正文内容'},
         ]
-        self.assertEqual(parser.safe_parse_json(content), {'reply': ['hello']})
+        self.assertEqual(parser.model_text(content), '## 标题\n正文内容')
 
-    def test_malformed_reply_is_not_logged(self):
-        with self.assertLogs(parser.logger, level='WARNING') as logs:
-            output = parser.safe_parse_json('private chat text', {'reply': ['fallback']})
-        self.assertEqual(output, {'reply': ['fallback']})
-        self.assertNotIn('private chat text', '\n'.join(logs.output))
+    def test_stream_filter_strips_split_and_unclosed_think_blocks_with_zero_lag_after(self):
+        flt = parser.VisibleStreamFilter()
+        chunks = ['  <th', 'ink>内部推理', '跨块</th', 'ink>\n\n# 结论', '\n- 第一项']
+        emitted = [flt.push(c) for c in chunks]
+        emitted.append(flt.finish())
+        self.assertEqual(''.join(emitted), '# 结论\n- 第一项')
+        self.assertEqual(emitted[3], '# 结论')
+        self.assertEqual(emitted[4], '\n- 第一项')
 
-    def test_parse_ignores_reasoning_and_finds_expected_fields_after_other_braces(self):
-        content = ('<think>这里是内部推理 {"intent":"猜测"}</think>'
-                   '格式示例 {"example":true}\n实际结果：{"intent":"问候","emotion":"平静"}')
-        self.assertEqual(parser.safe_parse_json(content, expected_keys=('intent', 'emotion')),
-                         {'intent': '问候', 'emotion': '平静'})
+        unclosed = parser.VisibleStreamFilter()
+        self.assertEqual(unclosed.push('<think>未结束的私密推理'), '')
+        self.assertEqual(unclosed.finish(), '')
 
-    def test_deeply_nested_output_uses_fallback(self):
-        with self.assertLogs(parser.logger, level='WARNING'):
-            nested = '[' * 10_000 + '0'
-            output = parser.safe_parse_json('{"reply":' + nested + '}', {'reply': ['fallback']})
-        self.assertEqual(output, {'reply': ['fallback']})
+        normal = parser.VisibleStreamFilter()
+        self.assertEqual(normal.push('直接输出'), '直接输出')
+        self.assertEqual(normal.push('第二块'), '第二块')
 
-    @staticmethod
-    # 用可控的模型回复进入真实生成节点，检查解析与降级。
-    def generate(content, *, finish_reason='stop'):
-        from app.chat.state import create_initial_state
+    def test_invalid_surrogates_are_repaired_for_utf8_json(self):
+        repaired = parser.replace_invalid_unicode('hello\ud800 world \U0001f642')
+        self.assertEqual(repaired, 'hello\ufffd world \U0001f642')
+        self.assertEqual(json.loads(json.dumps(repaired, ensure_ascii=False).encode('utf-8')), repaired)
 
-        state = create_initial_state()
-        state['user_input'] = '测试消息'
-        state['total_tokens'] = 23
-        memory = SimpleNamespace(history_cache=[], abstract_cache='', has_older_history=False, next_round=1,
-                                 refresh_if_needed=lambda: None)
-        agent = Mock()
-        message = SimpleNamespace(content=content, usage_metadata={'total_tokens': 7},
-                                  response_metadata={'finish_reason': finish_reason})
-        agent.invoke.return_value = {'messages': [message]}
+    def test_react_loop_interleaves_text_and_tools_and_recovers_from_tool_errors(self):
+        events = []
 
-        result = nodes.generate(nodes.start_node(state, memory, ()), memory, (None, None, agent))
-        return result, agent
+        def lookup_city(city: str) -> str:
+            if city == '不存在市':
+                raise ValueError('未收录该城市')
+            return f'{city}：晴，22°C'
 
-    def test_reply_generation_requests_natural_segments_and_keeps_usable_messages(self):
-        content = json.dumps({'reply': ['第一条', '  ', '第二条\n保留换行']})
-        result, agent = self.generate(content)
-        self.assertEqual(result['ai_response'], ['第一条', '第二条\n保留换行'])
-        self.assertEqual(result['message']['assistant'], result['ai_response'])
-        self.assertEqual(result['total_tokens'], 7)
-        prompt = agent.invoke.call_args.args[0]['messages'][0]['content']
-        self.assertRegex(prompt, r'1\s*至\s*5\s*条')
-        schema_example = json.loads(prompt.splitlines()[-1])
-        self.assertEqual(set(schema_example), {'reply'})
-        self.assertIsInstance(schema_example['reply'], list)
-        self.assertTrue(schema_example['reply'])
-        self.assertTrue(all(isinstance(part, str) and part.strip() for part in schema_example['reply']))
+        weather_tool = StructuredTool.from_function(func=lookup_city, name='lookup_city', description='查天气')
 
-    def test_reply_generation_keeps_visible_plain_text_without_exposing_reasoning(self):
-        with self.assertNoLogs(parser.logger, level='WARNING'):
-            result, agent = self.generate('<think>内部推理</think>\n这次可以继续聊。')
-        self.assertEqual(result['ai_response'], ['这次可以继续聊。'])
-        agent.invoke.assert_called_once()
+        agent_model = StreamModelStub([
+            [
+                AIMessageChunk(content='<think>先查两座城市</think>正在查询天气：\n'),
+                AIMessageChunk(
+                    content='',
+                    tool_calls=[
+                        {'id': 'call_1', 'name': 'lookup_city', 'args': {'city': '杭州'}, 'type': 'tool_call'},
+                        {'id': 'call_2', 'name': 'lookup_city', 'args': {'city': '不存在市'}, 'type': 'tool_call'},
+                    ],
+                    usage_metadata={'input_tokens': 10, 'output_tokens': 8, 'total_tokens': 18},
+                ),
+            ],
+            [
+                AIMessageChunk(content='查询结果：\n- 杭州晴 22°C\n'),
+                AIMessageChunk(
+                    content='- 另一城市未收录',
+                    usage_metadata={'input_tokens': 20, 'output_tokens': 12, 'total_tokens': 32},
+                ),
+            ],
+        ])
+        summary_model = StreamModelStub([])
 
-    def test_reply_generation_repairs_incomplete_unicode_without_losing_visible_text(self):
-        for content in ('{"reply":["hello\\ud800 world","\\ud83d\\ude42"]}', 'hello\ud800 world'):
-            with self.subTest(content=repr(content)):
-                result, _ = self.generate(content)
-                replies = result['ai_response']
-                self.assertEqual(replies[0], 'hello\ufffd world')
-                self.assertEqual(json.loads(json.dumps(replies, ensure_ascii=False).encode('utf-8')), replies)
-                if len(replies) > 1:
-                    self.assertEqual(replies[1], '\U0001f642')
-
-    def test_reply_generation_logs_stage_when_json_is_incomplete(self):
-        with self.assertLogs(parser.logger, level='WARNING') as logs:
-            result, agent = self.generate('结果：{"reply":["私密回复"', finish_reason='length')
-        self.assertEqual(result['ai_response'], [nodes.DEFAULT_REPLY])
-        self.assertIn('回复生成', logs.output[0])
-        self.assertIn('truncated_output', logs.output[0])
-        self.assertNotIn('私密回复', logs.output[0])
-        agent.invoke.assert_called_once()
-
-    def test_reply_generation_drops_unclosed_reasoning(self):
-        with self.assertLogs(parser.logger, level='WARNING') as logs:
-            result, _ = self.generate('<think>未结束的推理')
-        self.assertEqual(result['ai_response'], [nodes.DEFAULT_REPLY])
-        self.assertIn('empty_visible_text', logs.output[0])
-        self.assertNotIn('未结束的推理', logs.output[0])
-
-    def test_history_is_formatted_as_natural_dialogue_and_analysis_carries_pace(self):
-        from app.chat.memory import format_history_dialogue
-        from app.chat.state import create_initial_state
-
-        rendered = format_history_dialogue([
-            {'conversation_round': 0, 'user': '今天下雨了', 'assistant': ['我也喜欢雨天', '出门记得带伞'], 'created_at': 1764150000000},
-        ], bot_name='小晚')
-        self.assertEqual(rendered, '对方：今天下雨了\n小晚：我也喜欢雨天\n小晚：出门记得带伞')
-        self.assertNotIn('conversation_round', rendered)
-        self.assertEqual(format_history_dialogue([]), '无')
-
-        state = create_initial_state()
-        state['user_input'] = '好累啊'
-        memory = SimpleNamespace(
-            history_cache=[{'conversation_round': 0, 'user': '刚下班', 'assistant': ['辛苦啦']}],
-            abstract_cache='',
-            has_older_history=False,
-            next_round=1,
-            refresh_if_needed=lambda: None,
+        result = workflow.run_agent_turn(
+            '帮我查杭州和不存在市的天气',
+            None,
+            (summary_model, agent_model),
+            emit=lambda event, data: events.append((event, data)),
+            tools=[weather_tool],
         )
-        analysis_agent = Mock()
-        analysis_agent.invoke.return_value = {'messages': [SimpleNamespace(
-            content='{"intent":"倾诉疲惫","emotion":"累","pace":"展开","answer":"先接住对方的累"}',
-            usage_metadata={'total_tokens': 5},
-        )]}
-        reply_agent = Mock()
-        reply_agent.invoke.return_value = {'messages': [SimpleNamespace(
-            content='{"reply":["今天忙坏了吧","回去赶紧歇会"]}',
-            usage_metadata={'total_tokens': 6},
-        )]}
-        analyzed = nodes.analysis(nodes.start_node(state, memory, ()), memory, (analysis_agent, None, reply_agent))
-        self.assertEqual(analyzed['analysis_result']['pace'], '展开')
-        nodes.generate(analyzed, memory, (analysis_agent, None, reply_agent))
-        answer_prompt = reply_agent.invoke.call_args.args[0]['messages'][0]['content']
-        self.assertIn('建议篇幅：展开', answer_prompt)
-        self.assertIn('对方：刚下班\n小晚：辛苦啦', answer_prompt)
+
+        self.assertEqual(result['total_tokens'], 50)
+        turn = result['turn']
+        self.assertEqual(turn['turn_index'], 0)
+        self.assertNotIn('先查两座城市', turn['answer'])
+        self.assertEqual(
+            turn['parts'],
+            [
+                {'type': 'text', 'text': '正在查询天气：\n'},
+                {
+                    'type': 'tool',
+                    'id': 'call_1',
+                    'name': 'lookup_city',
+                    'args': {'city': '杭州'},
+                    'status': 'ok',
+                    'output': '杭州：晴，22°C',
+                },
+                {
+                    'type': 'tool',
+                    'id': 'call_2',
+                    'name': 'lookup_city',
+                    'args': {'city': '不存在市'},
+                    'status': 'error',
+                    'output': '工具执行失败：未收录该城市',
+                },
+                {'type': 'text', 'text': '查询结果：\n- 杭州晴 22°C\n- 另一城市未收录'},
+            ],
+        )
+        event_names = [name for name, _ in events]
+        self.assertEqual(
+            event_names,
+            ['token', 'tool_start', 'tool_end', 'tool_start', 'tool_end', 'token', 'token'],
+        )
+        # 第二轮模型调用收到了上一轮两个 ToolMessage，且 AIMessage 兼容 OpenAI 与通义 DashScope，不包含 <think>。
+        second_call_messages = agent_model.calls[1]
+        assistant_step_msg = next(m for m in second_call_messages if getattr(m, 'type', '') == 'ai')
+        self.assertEqual(assistant_step_msg.content, '正在查询天气：\n')
+        self.assertNotIn('<think>', assistant_step_msg.content)
+        from langchain_community.chat_models import tongyi
+        tongyi_dict = tongyi.convert_message_to_dict(assistant_step_msg)
+        self.assertEqual(len(tongyi_dict.get('tool_calls', [])), 2)
+        self.assertEqual(tongyi_dict['tool_calls'][0]['function']['name'], 'lookup_city')
+
+        tool_messages = [m for m in second_call_messages if getattr(m, 'type', '') == 'tool']
+        self.assertEqual(len(tool_messages), 2)
+        self.assertIn('杭州：晴，22°C', tool_messages[0].content)
+        self.assertIn('工具执行失败', tool_messages[1].content)
+
+    def test_invalid_tool_call_json_is_reported_and_allows_self_correction(self):
+        agent_model = StreamModelStub([
+            [AIMessage(
+                content='',
+                tool_calls=[],
+                invalid_tool_calls=[{'id': 'bad_1', 'name': 'get_weather', 'args': '{"city":', 'error': 'EOF'}],
+            )],
+            [AIMessageChunk(content='参数修正后的最终回答。')],
+        ])
+        summary_model = StreamModelStub([])
+        result = workflow.run_agent_turn('查天气', None, (summary_model, agent_model), tools=[])
+        self.assertEqual(result['turn']['parts'][0]['status'], 'error')
+        self.assertIn('JSON', result['turn']['parts'][0]['output'])
+        self.assertEqual(result['turn']['answer'], '参数修正后的最终回答。')
+
+    def test_empty_or_unclosed_reasoning_output_falls_back_to_default_reply(self):
+        agent_model = StreamModelStub([[AIMessageChunk(content='<think>未结束的思考')]])
+        summary_model = StreamModelStub([])
+        result = workflow.run_agent_turn('你好', None, (summary_model, agent_model), tools=[])
+        self.assertEqual(result['turn']['answer'], workflow.DEFAULT_REPLY)
+        self.assertEqual(result['turn']['parts'], [{'type': 'text', 'text': workflow.DEFAULT_REPLY}])
+
+    def test_exhausted_tool_rounds_synthesizes_final_answer_with_summary_model(self):
+        ping_tool = StructuredTool.from_function(func=lambda: 'pong', name='ping', description='ping')
+        agent_turns = [
+            [AIMessageChunk(content='', tool_calls=[{'id': f'c_{i}', 'name': 'ping', 'args': {}, 'type': 'tool_call'}])]
+            for i in range(workflow.MAX_TOOL_ROUNDS)
+        ]
+        agent_model = StreamModelStub(agent_turns)
+        summary_model = StreamModelStub([[AIMessageChunk(content='已达工具上限，综合结论如下。')]])
+        result = workflow.run_agent_turn('连续调用测试', None, (summary_model, agent_model), tools=[ping_tool])
+        self.assertIn('综合结论如下', result['turn']['answer'])
+        self.assertEqual(len(summary_model.calls), 1)
+        self.assertEqual(
+            len([p for p in result['turn']['parts'] if p['type'] == 'tool']),
+            workflow.MAX_TOOL_ROUNDS,
+        )

@@ -1,22 +1,17 @@
-"""
-代理工厂 - 动态创建不同厂商的代理
-"""
+"""模型工厂 - 动态创建不同厂商的摘要模型与绑定工具的 Agent 模型。"""
 from os import getenv
 
 import httpx
-from langchain.agents import create_agent
 from app.llm.catalog import ModelAdapter
 from app.llm.public_endpoint import public_http_clients
 from app.logger.account_logging import logger
-from app.persona.loader import ANALYSIS_PERSONA, TEXT_COMPRESS_PERSONA, persona
 from app.tools.registry import CHAT_TOOLS
 
-CHAT_MODEL_TIMEOUT_SECONDS = 45
+CHAT_MODEL_TIMEOUT_SECONDS = 60
 
 
 def create_model(model_merchant, api_key, model_name, temperature, max_tokens=None, *, base_url: str,
-                 adapter: ModelAdapter, validation_timeout=None, public_only: bool = False,
-                 json_output: bool = False):
+                 adapter: ModelAdapter, validation_timeout=None, public_only: bool = False):
     if public_only and adapter != 'openai':
         raise ValueError('公网自定义地址须使用 OpenAI 兼容接口')
     options = {"temperature": temperature}
@@ -25,12 +20,6 @@ def create_model(model_merchant, api_key, model_name, temperature, max_tokens=No
 
     if adapter == 'openai':
         from langchain_openai import ChatOpenAI
-        # 仅向已支持 JSON 模式的 DeepSeek 官方接口传该参数。
-        if json_output and model_merchant == 'deepseek' and base_url.rstrip('/') in (
-            'https://api.deepseek.com', 'https://api.deepseek.com/v1',
-        ):
-            # 由 SDK 合并进 HTTP 请求体，沿用现有工具调用与本地回复解析。
-            options['extra_body'] = {'response_format': {'type': 'json_object'}}
         if validation_timeout is not None:
             options.update(timeout=validation_timeout, max_retries=0)
         timeout = validation_timeout or CHAT_MODEL_TIMEOUT_SECONDS
@@ -63,34 +52,32 @@ def create_model(model_merchant, api_key, model_name, temperature, max_tokens=No
 
 def create_agents(model_merchant: str, api_key: str, model_name: str, *, base_url: str, adapter: ModelAdapter,
                   public_only: bool = False):
-    """根据厂商配置创建分析、压缩和聊天代理。"""
+    """根据厂商配置创建摘要模型与绑定工具的主 Agent 模型。"""
     try:
         logger.info('初始化模型代理')
-        # 分析和摘要使用较低温度，角色回复留更多表达空间。
-        agent_options = (
-            (ANALYSIS_PERSONA, 0.1, [], False),
-            (TEXT_COMPRESS_PERSONA, 0.1, [], False),
-            (persona.FRIEND_PERSONA, 0.8, CHAT_TOOLS, True),
+        summary_model = create_model(
+            model_merchant,
+            api_key,
+            model_name,
+            0.1,
+            base_url=base_url,
+            validation_timeout=CHAT_MODEL_TIMEOUT_SECONDS,
+            adapter=adapter,
+            public_only=public_only,
         )
-        agents = tuple(
-            create_agent(
-                model=create_model(
-                    model_merchant,
-                    api_key,
-                    model_name,
-                    temperature,
-                    base_url=base_url,
-                    validation_timeout=CHAT_MODEL_TIMEOUT_SECONDS, adapter=adapter,
-                    public_only=public_only, json_output=json_output,
-                ),
-                tools=tools,
-                system_prompt=system_prompt,
-            )
-            for system_prompt, temperature, tools, json_output in agent_options
+        agent_base = create_model(
+            model_merchant,
+            api_key,
+            model_name,
+            0.3,
+            base_url=base_url,
+            validation_timeout=CHAT_MODEL_TIMEOUT_SECONDS,
+            adapter=adapter,
+            public_only=public_only,
         )
-
+        agent_model = agent_base.bind_tools(CHAT_TOOLS) if CHAT_TOOLS else agent_base
         logger.info('模型代理初始化成功')
-        return agents
+        return (summary_model, agent_model)
     except Exception as e:
         logger.error(f'初始化代理时出现错误: {type(e).__name__}')
         raise

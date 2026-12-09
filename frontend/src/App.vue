@@ -61,7 +61,7 @@ async function initialize() {
         {name: '个人资料', load: () => profileDialog.value!.load()},
         {name: '角色信息', load: loadPersona},
         {name: '应用设置', load: () => settings.value!.load()},
-        {name: '历史对话', load: () => chat.value!.loadHistory()},
+        {name: '会话列表', load: () => chat.value!.loadConversations()},
     ];
     const warnings: string[] = [];
     try {
@@ -108,7 +108,7 @@ function resetAccount() {
         :hidden="!user || sessionHidden" :inert="!ready || sessionHidden || !user">
         <ChatWorkspace ref="chat" :ready="ready" :shortcut="preferences.send_shortcut" :profile="profile"
             :persona="persona" :clearing-history="clearingHistory" :show-alert="showAlert"
-            @busy-change="chatBusy = $event" />
+            :confirm-action="confirmAction" @busy-change="chatBusy = $event" />
         <AccountMenu ref="menu" :display-name="profile?.nickname ?? user?.username ?? ''" :logout-busy="sessionBusy" :logging-out="loggingOut"
             @profile="profileDialog?.open()" @settings="settings?.open()" @logout="session.logout()" />
         <ProfileDialog ref="profileDialog" :is-admin="isAdmin" :show-alert="showAlert" :confirm-action="confirmAction"

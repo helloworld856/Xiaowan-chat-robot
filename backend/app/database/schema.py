@@ -1,4 +1,4 @@
-"""创建数据库、迁移表结构，并在应用启动时清理本次运行的聊天数据。"""
+"""创建数据库、迁移表结构，并在应用启动时清理本次运行的会话数据。"""
 import re
 
 import pymysql
@@ -23,6 +23,7 @@ def open_pool(database=None, *, config: DatabaseConfig | None = None, create_if_
         'write_timeout': 15,
         **overrides,
     }
+
     # 连接池按需建连接，只有允许初始化时才补建缺失的数据库。
     def connect():
         try:
@@ -64,65 +65,56 @@ def initialize_schema(pool):
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ''')
         cursor.execute('''
-            CREATE TABLE IF NOT EXISTS history_messages (
+            CREATE TABLE IF NOT EXISTS conversations (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 user_id BIGINT UNSIGNED NOT NULL,
-                conversation_round INT NOT NULL,
-                user MEDIUMTEXT,
-                assistant MEDIUMTEXT,
-                created_at BIGINT NULL,
-                PRIMARY KEY (user_id, conversation_round)
+                title VARCHAR(120) NOT NULL,
+                abstract MEDIUMTEXT NOT NULL,
+                abstract_through_turn INT NOT NULL DEFAULT -1,
+                created_at BIGINT NOT NULL,
+                updated_at BIGINT NOT NULL,
+                INDEX idx_conversations_user_updated (user_id, updated_at, id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ''')
-        cursor.execute("SHOW COLUMNS FROM history_messages LIKE 'user_id'")
-        if cursor.fetchone() is None:
-            # 单用户历史本来就在重启时清空，迁移后按账号重新开始编号。
-            cursor.execute('DELETE FROM history_messages')
-            cursor.execute('''
-                ALTER TABLE history_messages
-                ADD COLUMN user_id BIGINT UNSIGNED NOT NULL FIRST,
-                DROP PRIMARY KEY,
-                ADD PRIMARY KEY (user_id, conversation_round)
-            ''')
-        cursor.execute("SHOW COLUMNS FROM history_messages LIKE 'created_at'")
-        if cursor.fetchone() is None:
-            cursor.execute('ALTER TABLE history_messages ADD COLUMN created_at BIGINT NULL')
         cursor.execute('''
-            CREATE TABLE IF NOT EXISTS abstract_messages (
-                user_id BIGINT UNSIGNED PRIMARY KEY,
-                abstract MEDIUMTEXT NOT NULL
+            CREATE TABLE IF NOT EXISTS conversation_turns (
+                conversation_id BIGINT UNSIGNED NOT NULL,
+                user_id BIGINT UNSIGNED NOT NULL,
+                turn_index INT NOT NULL,
+                user MEDIUMTEXT NOT NULL,
+                answer MEDIUMTEXT NOT NULL,
+                parts MEDIUMTEXT NOT NULL,
+                created_at BIGINT NOT NULL,
+                PRIMARY KEY (conversation_id, turn_index),
+                INDEX idx_turns_user (user_id, conversation_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ''')
-        cursor.execute("SHOW COLUMNS FROM abstract_messages LIKE 'user_id'")
-        if cursor.fetchone() is None:
-            cursor.execute('DELETE FROM abstract_messages')
-            cursor.execute('''
-                ALTER TABLE abstract_messages
-                ADD COLUMN user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY FIRST
-            ''')
-        # 单用户版本继承服务器的默认引擎，压缩和清理需要两个表都支持事务。
+        # 移除旧版单会话陪聊表，统一使用多会话表结构。
+        cursor.execute('DROP TABLE IF EXISTS history_messages')
+        cursor.execute('DROP TABLE IF EXISTS abstract_messages')
         cursor.execute('''
             SELECT table_name FROM information_schema.tables
             WHERE table_schema = DATABASE() AND engine <> 'InnoDB'
-              AND table_name IN ('history_messages', 'abstract_messages')
+              AND table_name IN ('conversations', 'conversation_turns')
         ''')
         legacy_engines = {table for (table,) in cursor.fetchall()}
-        for table in ('history_messages', 'abstract_messages'):
+        for table in ('conversations', 'conversation_turns'):
             if table in legacy_engines:
                 cursor.execute(f'ALTER TABLE {table} ENGINE=InnoDB')
         connection.commit()
 
 
 def delete_user_history(cursor, user_id: int) -> None:
-    cursor.execute('DELETE FROM history_messages WHERE user_id = %s', (user_id,))
-    cursor.execute('DELETE FROM abstract_messages WHERE user_id = %s', (user_id,))
+    cursor.execute('DELETE FROM conversation_turns WHERE user_id = %s', (user_id,))
+    cursor.execute('DELETE FROM conversations WHERE user_id = %s', (user_id,))
 
 
 def reset_chat_history(pool, user_id: int | None = None):
-    # 同时清空原文和摘要，启动清理可覆盖全部账号。
+    # 同时清空会话与轮次记录，启动清理可覆盖全部账号。
     with pool.connection() as connection, connection.cursor() as cursor:
         if user_id is None:
-            cursor.execute('DELETE FROM history_messages')
-            cursor.execute('DELETE FROM abstract_messages')
+            cursor.execute('DELETE FROM conversation_turns')
+            cursor.execute('DELETE FROM conversations')
         else:
             delete_user_history(cursor, user_id)
         connection.commit()

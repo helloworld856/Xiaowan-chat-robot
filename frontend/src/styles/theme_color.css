@@ -42,7 +42,16 @@
     /* 设置界面 */
     --setting-bg: #fff;
     --select-accent: #315e98;
-    
+
+    /* 代码与工具卡片 */
+    --code-bg: #f6f8fa;
+    --code-header-bg: #eef2f6;
+    --code-border: #d8e0ea;
+    --code-fg: #1f2328;
+    --code-muted: #57606a;
+    --code-inline-bg: rgba(31, 35, 40, 0.08);
+    --code-inline-fg: #1f2328;
+    --tool-bg: rgba(255, 255, 255, 0.72);
 }
 
 /* 默认主题：海阔天空（清新蓝） */

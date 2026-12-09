@@ -186,8 +186,7 @@ class ProfileHTTPTests(unittest.TestCase):
     def test_persona_uses_saved_system_avatar_without_changing_bot_fields(self):
         self.profile_path.parent.mkdir(parents=True)
         self.profile_path.write_text(json.dumps({'nickname': '晚风', 'avatar_id': 'penguin'}), encoding='utf-8')
-        persona = types.SimpleNamespace(BOT_AVATAR='bot.png', BOT_NAME='小晚',
-                                        BOT_BIRTHDAY='2000年1月1日', BOT_BIRTHPLACE='杭州')
+        persona = types.SimpleNamespace(BOT_AVATAR='bot.png', BOT_NAME='小晚')
         from app.api import persona as persona_route
 
         self.app.include_router(persona_route.router)
@@ -197,7 +196,6 @@ class ProfileHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200)
         data = json.loads(body)
         self.assertEqual(data, {'BOT_AVATAR': 'http://testserver/avatars/bot.png', 'BOT_NAME': '小晚',
-            'BOT_BIRTHDAY': '2000年1月1日', 'BOT_BIRTHPLACE': '杭州',
             'USER_AVATAR': 'http://testserver/avatars/system/penguin.png'})
 
     def test_password_change_persists_hash_revokes_all_sessions_and_requires_new_login(self):

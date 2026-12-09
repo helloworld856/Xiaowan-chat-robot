@@ -1,40 +1,331 @@
-from functools import partial
-from time import perf_counter
+"""ReAct 工具调用循环、流式事件输出与单轮结果落库。"""
+import json
+from collections.abc import Callable
+from time import time
 
-from langchain_core.runnables import RunnableConfig
-from langgraph.graph import StateGraph, END
-from app.chat.memory import MemoryManager
-from app.chat.state import AIChatState
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+
+from app.chat.memory import (
+    ConversationMemory,
+    create_conversation_with_turn,
+    derive_conversation_title,
+)
+from app.chat.progress import ChatCancelled, check_cancelled
+from app.config.system_config import ChatConfig
+from app.llm.output_parser import (
+    VisibleStreamFilter,
+    model_text,
+    replace_invalid_unicode,
+)
+from app.llm.token_counter import count_tokens
 from app.logger.account_logging import logger
+from app.persona.loader import persona
+from app.tools.registry import CHAT_TOOLS
 
-from .nodes import DEFAULT_COMPRESSION_TOKENS, start_node, end_node, analysis, generate
+
+DEFAULT_COMPRESSION_TOKENS = ChatConfig().history_compression_tokens
+DEFAULT_REPLY = '抱歉，本轮未能生成有效内容，请调整描述后再试一次。'
+MAX_TOOL_ROUNDS = 6
+MAX_TOOL_DISPLAY_CHARS = 2000
+MAX_TOOL_CONTEXT_CHARS = 8000
 
 
-def create_graph(memorier: MemoryManager, *, compression_tokens: int = DEFAULT_COMPRESSION_TOKENS):
-    # 节点共享本账号的记忆管理器，每轮使用调度器传入的代理。
-    def bind_node(name, node):
-        def run(state: AIChatState, config: RunnableConfig) -> AIChatState:
-            start = perf_counter()
-            try:
-                return node(state, memorier, config['configurable']['agents'])
-            finally:
-                logger.info('chat node=%s duration_ms=%.1f', name, (perf_counter() - start) * 1000)
+def get_total_tokens(message) -> int:
+    metadata = getattr(message, 'response_metadata', None)
+    legacy_usage = metadata.get('token_usage') if isinstance(metadata, dict) else None
+    for usage in (getattr(message, 'usage_metadata', None), legacy_usage):
+        if isinstance(usage, dict):
+            tokens = usage.get('total_tokens')
+            if type(tokens) is int and tokens >= 0:
+                return tokens
+    return 0
 
-        return run
 
-    logger.info('初始化工作流...')
-    builder = StateGraph(AIChatState)
+def _estimate_context_tokens(memory: ConversationMemory) -> int:
+    segments = [memory.abstract_cache] if memory.abstract_cache else []
+    for turn in memory.history_cache:
+        segments.append(turn['user'])
+        segments.append(turn['answer'])
+    joined = '\n'.join(segments)
+    tokens = count_tokens(joined) if joined else 0
+    return tokens + 4 * len(memory.history_cache)
 
-    builder.add_node('start', bind_node('start', partial(start_node, compression_tokens=compression_tokens)))
-    builder.add_node('end', bind_node('end', end_node))
-    builder.add_node('analysis', bind_node('analysis', analysis))
-    builder.add_node('generate', bind_node('generate', generate))
 
-    builder.set_entry_point('start')
-    builder.add_edge('start', 'analysis')
-    builder.add_edge('analysis', 'generate')
-    builder.add_edge('generate', 'end')
-    builder.add_edge('end', END)
+def _build_messages(user_input: str, memory: ConversationMemory | None) -> list:
+    system_prompt = persona.SYSTEM_PROMPT
+    if memory is not None and memory.abstract_cache:
+        system_prompt = f'{system_prompt}\n\n【当前会话早期摘要】\n{memory.abstract_cache}'
+    messages: list = [SystemMessage(content=system_prompt)]
+    if memory is not None:
+        for turn in memory.history_cache:
+            messages.append(HumanMessage(content=turn['user']))
+            messages.append(AIMessage(content=turn['answer']))
+    messages.append(HumanMessage(content=user_input))
+    return messages
 
-    logger.info('工作流初始化完成!\n' + "="*60)
-    return builder.compile()
+
+def _normalize_tool_args(raw_args) -> tuple[dict, bool]:
+    if raw_args is None:
+        return {}, True
+    if isinstance(raw_args, dict):
+        return raw_args, True
+    if isinstance(raw_args, str):
+        stripped = raw_args.strip()
+        if not stripped:
+            return {}, True
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                return parsed, True
+        except ValueError:
+            pass
+    return {}, False
+
+
+def run_agent_turn(
+    user_input: str,
+    memory: ConversationMemory | None,
+    agents,
+    *,
+    connection=None,
+    user_id: int | None = None,
+    emit: Callable[[str, dict], None] | None = None,
+    before_commit: Callable[[], None] | None = None,
+    compression_tokens: int = DEFAULT_COMPRESSION_TOKENS,
+    tools=None,
+) -> dict:
+    check_cancelled()
+    start_time = time()
+    summary_model, agent_model = agents
+    cleaned_input = replace_invalid_unicode(user_input)
+
+    if memory is not None:
+        memory.refresh_if_needed()
+        if memory.has_older_history or _estimate_context_tokens(memory) > compression_tokens:
+            memory.compress_history(summary_model)
+            check_cancelled()
+
+    messages = _build_messages(cleaned_input, memory)
+    available_tools = CHAT_TOOLS if tools is None else tools
+    tool_map = {tool.name: tool for tool in available_tools}
+
+    parts: list[dict] = []
+    answer_chunks: list[str] = []
+    total_tokens = 0
+    tool_call_count = 0
+
+    def append_text(delta: str) -> None:
+        if not delta:
+            return
+        answer_chunks.append(delta)
+        if parts and parts[-1]['type'] == 'text':
+            parts[-1]['text'] += delta
+        else:
+            parts.append({'type': 'text', 'text': delta})
+        if emit is not None:
+            emit('token', {'text': delta})
+
+    def invoke_step(model, step_messages) -> tuple[object, str]:
+        step_chunks: list[str] = []
+        stream_filter = VisibleStreamFilter()
+        if hasattr(model, 'stream'):
+            accumulated = None
+            for chunk in model.stream(step_messages):
+                check_cancelled()
+                accumulated = chunk if accumulated is None else accumulated + chunk
+                delta = stream_filter.push(getattr(chunk, 'content', ''))
+                if delta:
+                    step_chunks.append(delta)
+                    append_text(delta)
+            tail = stream_filter.finish()
+            if tail:
+                step_chunks.append(tail)
+                append_text(tail)
+            return accumulated, ''.join(step_chunks)
+
+        response = model.invoke(step_messages)
+        check_cancelled()
+        ai_message = (
+            response['messages'][-1]
+            if isinstance(response, dict) and response.get('messages')
+            else response
+        )
+        visible = model_text(getattr(ai_message, 'content', ''))
+        if visible:
+            step_chunks.append(visible)
+            append_text(visible)
+        return ai_message, ''.join(step_chunks)
+
+    exhausted_tools = True
+    for step in range(MAX_TOOL_ROUNDS):
+        check_cancelled()
+        ai_message, step_visible_text = invoke_step(agent_model, messages)
+        if ai_message is not None:
+            total_tokens += get_total_tokens(ai_message)
+
+        raw_calls = getattr(ai_message, 'tool_calls', None) if ai_message is not None else None
+        raw_invalid = getattr(ai_message, 'invalid_tool_calls', None) if ai_message is not None else None
+        tool_calls = list(raw_calls) if isinstance(raw_calls, (list, tuple)) else []
+        invalid_calls = list(raw_invalid) if isinstance(raw_invalid, (list, tuple)) else []
+        if not tool_calls and not invalid_calls:
+            exhausted_tools = False
+            break
+
+        normalized_calls = []
+        openai_raw_calls = []
+        pending_executions = []
+
+        for index, call in enumerate(tool_calls):
+            call_dict = call if isinstance(call, dict) else {
+                'id': getattr(call, 'id', None),
+                'name': getattr(call, 'name', ''),
+                'args': getattr(call, 'args', {}),
+            }
+            call_id = str(call_dict.get('id') or f'tool_{step}_{index}')[:128]
+            tool_name = str(call_dict.get('name') or '')
+            tool_args, args_valid = _normalize_tool_args(call_dict.get('args'))
+            normalized_calls.append({'id': call_id, 'name': tool_name, 'args': tool_args, 'type': 'tool_call'})
+            openai_raw_calls.append({
+                'id': call_id,
+                'type': 'function',
+                'function': {
+                    'name': tool_name,
+                    'arguments': json.dumps(tool_args, ensure_ascii=False),
+                },
+            })
+            pending_executions.append((call_id, tool_name, tool_args, None if args_valid else '工具参数 JSON 格式无效'))
+
+        offset = len(pending_executions)
+        for index, bad in enumerate(invalid_calls):
+            bad_dict = bad if isinstance(bad, dict) else {
+                'id': getattr(bad, 'id', None),
+                'name': getattr(bad, 'name', ''),
+                'args': getattr(bad, 'args', ''),
+                'error': getattr(bad, 'error', ''),
+            }
+            call_id = str(bad_dict.get('id') or f'tool_{step}_{offset + index}')[:128]
+            tool_name = str(bad_dict.get('name') or 'unknown_tool')
+            normalized_calls.append({'id': call_id, 'name': tool_name, 'args': {}, 'type': 'tool_call'})
+            openai_raw_calls.append({
+                'id': call_id,
+                'type': 'function',
+                'function': {'name': tool_name, 'arguments': '{}'},
+            })
+            pending_executions.append((call_id, tool_name, {}, '工具参数 JSON 解析失败，请按参数规格重新调用'))
+
+        # 同时写入标准 tool_calls 与 additional_kwargs['tool_calls']，兼容 OpenAI 与通义 DashScope 适配器。
+        # content 仅保留剥离 <think> 后的可见文本，避免将推理块回传给后续轮次。
+        messages.append(AIMessage(
+            content=step_visible_text,
+            tool_calls=normalized_calls,
+            additional_kwargs={'tool_calls': openai_raw_calls},
+        ))
+
+        for call_id, tool_name, tool_args, parse_error in pending_executions:
+            check_cancelled()
+            tool_call_count += 1
+            tool_part = {
+                'type': 'tool',
+                'id': call_id,
+                'name': tool_name,
+                'args': tool_args,
+                'status': 'running',
+                'output': '',
+            }
+            parts.append(tool_part)
+            if emit is not None:
+                emit('tool_start', {'id': call_id, 'name': tool_name, 'args': tool_args})
+
+            if parse_error is not None:
+                status = 'error'
+                raw_output = parse_error
+            else:
+                tool = tool_map.get(tool_name)
+                if tool is None:
+                    status = 'error'
+                    raw_output = f'未找到工具：{tool_name}'
+                else:
+                    try:
+                        raw_result = tool.invoke(tool_args)
+                        status = 'ok'
+                        raw_output = (
+                            raw_result if isinstance(raw_result, str)
+                            else json.dumps(raw_result, ensure_ascii=False)
+                        )
+                    except ChatCancelled:
+                        raise
+                    except Exception as error:
+                        logger.warning('tool invoke failed tool=%s error=%s', tool_name, type(error).__name__)
+                        status = 'error'
+                        raw_output = f'工具执行失败：{error}'
+
+            check_cancelled()
+            raw_output = replace_invalid_unicode(raw_output)
+            display_output = raw_output[:MAX_TOOL_DISPLAY_CHARS]
+            context_output = raw_output[:MAX_TOOL_CONTEXT_CHARS]
+            tool_part['status'] = status
+            tool_part['output'] = display_output
+            if emit is not None:
+                emit('tool_end', {
+                    'id': call_id,
+                    'name': tool_name,
+                    'status': status,
+                    'output': display_output,
+                })
+            messages.append(ToolMessage(content=context_output, tool_call_id=call_id, name=tool_name))
+
+    if exhausted_tools:
+        check_cancelled()
+        final_prompt = messages + [HumanMessage(content='工具调用次数已达上限，请基于已有结果直接给出最终答复。')]
+        final_message, _ = invoke_step(summary_model, final_prompt)
+        if final_message is not None:
+            total_tokens += get_total_tokens(final_message)
+
+    answer = ''.join(answer_chunks)
+    if not answer.strip() and not any(part['type'] == 'tool' for part in parts):
+        logger.warning('Agent 回复为空，使用兜底回复')
+        append_text(DEFAULT_REPLY)
+        answer = DEFAULT_REPLY
+
+    if before_commit is not None:
+        before_commit()
+    else:
+        check_cancelled()
+
+    created_at = int(time() * 1000)
+    turn_index = memory.next_turn_index if memory is not None else 0
+    turn = {
+        'turn_index': turn_index,
+        'user': cleaned_input,
+        'answer': answer,
+        'parts': parts,
+        'created_at': created_at,
+    }
+
+    saved = False
+    conversation = None
+    active_memory = memory
+    if memory is not None:
+        saved, conversation = memory.record_turn(turn)
+    elif connection is not None and user_id is not None:
+        title = derive_conversation_title(cleaned_input)
+        saved, conversation, active_memory = create_conversation_with_turn(
+            connection, user_id, title, turn,
+        )
+
+    conv_label = conversation['id'] if conversation is not None else (
+        memory.conversation_id if memory is not None else 'new'
+    )
+    logger.info(
+        '会话 %s 第 %d 轮：工具 %d 次，Token %s，耗时 %.2f 秒，保存%s',
+        conv_label, turn_index + 1, tool_call_count,
+        total_tokens or '未返回', time() - start_time,
+        '成功' if saved else '失败',
+    )
+    return {
+        'saved': saved,
+        'conversation': conversation,
+        'turn': turn,
+        'memory': active_memory,
+        'total_tokens': total_tokens,
+    }

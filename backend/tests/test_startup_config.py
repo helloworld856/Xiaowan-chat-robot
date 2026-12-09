@@ -191,15 +191,14 @@ launcher['main']()
         from app.persona import loader as persona
 
         mock_logger = Mock()
-        source = {'name': '小晚', 'avatar': 'xiaowan.png', 'birthday': '2004-10-13',
-                  'birthplace': '北京', 'core_persona': 'private persona prompt'}
+        source = {'name': '小晚', 'avatar': 'xiaowan.png', 'system_prompt': 'private system prompt'}
         path = self.root / 'persona.json'
 
         with (patch.object(paths, 'PERSONA_FILE_PATH', path),
               patch.object(persona, 'logger', mock_logger)):
             path.write_text(json.dumps(source), encoding='utf-8')
-            self.assertIn(source['core_persona'], persona.Persona().FRIEND_PERSONA)
-            self.assertNotIn(source['core_persona'], str(mock_logger.mock_calls))
+            self.assertIn(source['system_prompt'], persona.Persona().SYSTEM_PROMPT)
+            self.assertNotIn(source['system_prompt'], str(mock_logger.mock_calls))
             path.write_text(json.dumps({**source, 'name': 42}), encoding='utf-8')
             self.assertEqual(persona.Persona().BOT_NAME, '无名氏')
 

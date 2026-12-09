@@ -1,10 +1,12 @@
 import {nextTick, reactive, ref} from 'vue';
 import {
     AuthRequiredError, CancelledRequestError, ChatNotStartedError, UserCancelledChatError,
-    cancelChatAPI, chatAPI, getRequestGeneration, historyAPI
+    cancelChatAPI, chatStreamAPI, deleteConversationAPI, getConversationAPI,
+    getRequestGeneration, listConversationsAPI, renameConversationAPI
 } from '../ts/api.ts';
+import type {ConfirmOptions} from '../ts/dialogs.ts';
 import {inputLimits} from '../ts/global_config.ts';
-import type {ChatResponse, ConversationItem} from '../ts/global_config.ts';
+import type {ChatStreamEvent, Conversation, Part} from '../ts/global_config.ts';
 
 export interface QuoteDraft {
     speaker: string;
@@ -12,27 +14,20 @@ export interface QuoteDraft {
 }
 
 export interface ChatTurn {
-    kind: 'turn';
     id: string;
-    round: number | null;
+    turnIndex: number | null;
     user: string;
-    replies: string[];
-    createdAt?: number | null;
+    answer: string;
+    parts: Part[];
+    createdAt: number | null;
     failure?: ChatNotStartedError;
+    streamError?: string;
 }
-
-interface DeliveryNotice {
-    kind: 'notice';
-    id: string;
-    user: string;
-    message: string;
-}
-
-type ChatEntry = ChatTurn | DeliveryNotice;
 
 interface ChatOptions {
     canSend: () => boolean;
     showAlert: (message: string) => void;
+    confirmAction?: (options: ConfirmOptions) => Promise<string | null>;
     onBusyChange: (busy: boolean) => void;
     scrollAfterRender: (forceBottom: boolean) => void;
 }
@@ -45,9 +40,62 @@ interface ActiveTurnControl {
 }
 
 const firstReplyMetric = 'xiaowan.chat.first-reply';
-const firstReplyDelayMs = 700;
 const maxQuoteSnippetChars = 240;
+const maxConversationTitleChars = 100;
 const quoteHeaderPattern = /^【引用 ([^：\r\n]{1,40})：([\s\S]+?)】\r?\n([\s\S]+)$/;
+
+function clonePart(part: Part): Part {
+    return part.type === 'tool' ? {...part, args: {...part.args}} : {...part};
+}
+
+// 纯函数：将单条 SSE 事件归并到当前轮次的 parts 列表。
+export function reduceStreamParts(parts: readonly Part[], event: ChatStreamEvent): Part[] {
+    switch (event.event) {
+        case 'token': {
+            const delta = event.data.text;
+            if (!delta) return parts.map(clonePart);
+            const last = parts[parts.length - 1];
+            if (last && last.type === 'text') {
+                return [
+                    ...parts.slice(0, -1).map(clonePart),
+                    {type: 'text', text: last.text + delta},
+                ];
+            }
+            return [...parts.map(clonePart), {type: 'text', text: delta}];
+        }
+        case 'tool_start':
+            return [
+                ...parts.map(clonePart),
+                {
+                    type: 'tool',
+                    id: event.data.id,
+                    name: event.data.name,
+                    args: {...(event.data.args ?? {})},
+                    status: 'running',
+                    output: '',
+                },
+            ];
+        case 'tool_end':
+            return parts.map(part => {
+                if (part.type !== 'tool' || part.id !== event.data.id) return clonePart(part);
+                return {
+                    ...part,
+                    args: {...part.args},
+                    name: event.data.name || part.name,
+                    status: event.data.status,
+                    output: event.data.output,
+                };
+            });
+        case 'done':
+            return event.data.turn.parts.map(clonePart);
+        default:
+            return parts.map(clonePart);
+    }
+}
+
+export function extractAnswerFromParts(parts: readonly Part[]): string {
+    return parts.map(part => (part.type === 'text' ? part.text : '')).join('');
+}
 
 function unwrapQuote(raw: string): {quote: QuoteDraft | null; body: string} {
     const match = quoteHeaderPattern.exec(raw);
@@ -66,21 +114,36 @@ function buildQuotedInput(body: string, quote: QuoteDraft | null): string {
 }
 
 export function useChat(options: ChatOptions) {
+    const conversations = ref<Conversation[]>([]);
+    const currentConversationId = ref<number | null>(null);
+    const loadingConversation = ref(false);
+    const deletingConversation = ref(false);
+    const turns = ref<ChatTurn[]>([]);
     const draft = ref('');
     const quote = ref<QuoteDraft | null>(null);
-    const entries = ref<ChatEntry[]>([]);
     const busy = ref(false);
     const cancellable = ref(false);
     const isTyping = ref(false);
+
     let nextId = 0;
-    let revision = 0;
-    let finishReplyDelay: (() => void) | undefined;
+    let viewRevision = 0;
+    let sessionRevision = 0;
     let activeControl: ActiveTurnControl | null = null;
 
-    function currentOperation() {
-        const startedRevision = revision;
+    function currentViewOperation() {
+        const startedView = viewRevision;
+        const startedSession = sessionRevision;
         const generation = getRequestGeneration();
-        return () => startedRevision === revision && generation === getRequestGeneration();
+        return () =>
+            startedView === viewRevision &&
+            startedSession === sessionRevision &&
+            generation === getRequestGeneration();
+    }
+
+    function currentSessionOperation() {
+        const startedSession = sessionRevision;
+        const generation = getRequestGeneration();
+        return () => startedSession === sessionRevision && generation === getRequestGeneration();
     }
 
     function setBusy(value: boolean) {
@@ -107,126 +170,161 @@ export function useChat(options: ChatOptions) {
         quote.value = null;
     }
 
-    function mergeHistory(history: ConversationItem[]) {
-        const byRound = new Map<number, ConversationItem>();
-        for (const item of history) byRound.set(item.conversation_round, item);
-
-        const displayed = new Set<number>();
-        for (const entry of entries.value) {
-            if (entry.kind !== 'turn' || entry.round === null) continue;
-            displayed.add(entry.round);
-            const savedItem = byRound.get(entry.round);
-            if (savedItem && entry.createdAt == null && typeof savedItem.created_at === 'number') {
-                entry.createdAt = savedItem.created_at;
-            }
-        }
-
-        const missing: (ChatTurn & {round: number})[] = [];
-        for (const item of [...history].sort((first, second) => first.conversation_round - second.conversation_round)) {
-            if (displayed.has(item.conversation_round)) continue;
-            displayed.add(item.conversation_round);
-            missing.push({
-                kind: 'turn',
-                id: `round-${item.conversation_round}`,
-                round: item.conversation_round,
-                user: item.user,
-                replies: item.assistant,
-                ...(typeof item.created_at === 'number' ? {createdAt: item.created_at} : {}),
-            });
-        }
-        if (!missing.length) return;
-
-        const merged: ChatEntry[] = [];
-        let next = 0;
-        for (const entry of entries.value) {
-            if (entry.kind === 'turn' && entry.round !== null) {
-                while (next < missing.length && missing[next].round < entry.round) merged.push(missing[next++]);
-            }
-            merged.push(entry);
-        }
-        entries.value = merged.concat(missing.slice(next));
+    function promoteConversation(conversation: Conversation) {
+        conversations.value = [
+            conversation,
+            ...conversations.value.filter(item => item.id !== conversation.id),
+        ];
     }
 
-    async function loadHistory() {
-        const isCurrent = currentOperation();
-        const history = await historyAPI(0);
+    async function loadConversations() {
+        const isCurrent = currentViewOperation();
+        const data = await listConversationsAPI();
         if (!isCurrent()) return;
-        mergeHistory(history.history_messages);
-        options.scrollAfterRender(true);
+        conversations.value = [...data.conversations].sort((first, second) => second.updated_at - first.updated_at);
+        currentConversationId.value = null;
+        turns.value = [];
     }
 
-    async function reconcileDelivery(turn: ChatTurn, isCurrent: () => boolean) {
-        entries.value = entries.value.filter(entry => entry.id !== turn.id);
-        let message = '已刷新聊天记录，此消息的发送结果仍需确认。请核对后再发送。';
+    function startNewConversation(): boolean {
+        if (busy.value || deletingConversation.value) return false;
+        viewRevision++;
+        loadingConversation.value = false;
+        currentConversationId.value = null;
+        turns.value = [];
+        quote.value = null;
+        draft.value = '';
+        return true;
+    }
+
+    async function selectConversation(conversationId: number): Promise<boolean> {
+        if (busy.value || deletingConversation.value) return false;
+        if (currentConversationId.value === conversationId && !loadingConversation.value) return true;
+        viewRevision++;
+        const isCurrent = currentViewOperation();
+        loadingConversation.value = true;
         try {
-            const history = await historyAPI(0);
-            if (isCurrent()) mergeHistory(history.history_messages);
-        } catch {
-            message = '暂时无法核对这条消息，请查看聊天记录后再发送。';
+            const data = await getConversationAPI(conversationId);
+            if (!isCurrent()) return false;
+            currentConversationId.value = data.conversation.id;
+            const existingIndex = conversations.value.findIndex(item => item.id === data.conversation.id);
+            if (existingIndex >= 0) {
+                conversations.value[existingIndex] = data.conversation;
+            } else {
+                conversations.value = [data.conversation, ...conversations.value]
+                    .sort((first, second) => second.updated_at - first.updated_at);
+            }
+            turns.value = data.turns.map(item => reactive<ChatTurn>({
+                id: `conv-${data.conversation.id}-turn-${item.turn_index}`,
+                turnIndex: item.turn_index,
+                user: item.user,
+                answer: item.answer,
+                parts: item.parts.map(clonePart),
+                createdAt: item.created_at,
+            }));
+            quote.value = null;
+            options.scrollAfterRender(true);
+            return true;
+        } catch (error) {
+            if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) {
+                return false;
+            }
+            if ((error as {status?: number})?.status === 404) {
+                conversations.value = conversations.value.filter(item => item.id !== conversationId);
+                if (currentConversationId.value === conversationId) {
+                    currentConversationId.value = null;
+                    turns.value = [];
+                }
+            }
+            options.showAlert(error instanceof Error ? error.message : '会话详情加载失败');
+            return false;
+        } finally {
+            if (isCurrent()) loadingConversation.value = false;
         }
-        if (!isCurrent()) return;
-        entries.value.push({kind: 'notice', id: turn.id, user: turn.user, message});
-        options.scrollAfterRender(true);
-        options.showAlert(message);
     }
 
-    function waitForReplyDelay(milliseconds: number) {
-        return new Promise<void>(resolve => {
-            const timer = setTimeout(finish, milliseconds);
-            finishReplyDelay = finish;
-            function finish() {
-                clearTimeout(timer);
-                finishReplyDelay = undefined;
-                resolve();
+    async function renameConversation(conversationId: number, rawTitle: string): Promise<boolean> {
+        const title = rawTitle.trim();
+        if (!title) {
+            options.showAlert('会话标题不能为空');
+            return false;
+        }
+        if ([...title].length > maxConversationTitleChars) {
+            options.showAlert(`会话标题最多 ${maxConversationTitleChars} 个字符`);
+            return false;
+        }
+        const existing = conversations.value.find(item => item.id === conversationId);
+        if (existing && existing.title === title) return true;
+
+        const isCurrent = currentSessionOperation();
+        try {
+            const result = await renameConversationAPI(conversationId, title);
+            if (!isCurrent()) return false;
+            const index = conversations.value.findIndex(item => item.id === conversationId);
+            if (index >= 0) conversations.value[index] = result.conversation;
+            return true;
+        } catch (error) {
+            if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) {
+                return false;
             }
-        });
+            options.showAlert(error instanceof Error ? error.message : '重命名会话失败');
+            return false;
+        }
     }
 
-    function confirmRound(turn: ChatTurn, round: number) {
-        turn.round = round;
-        const optimisticIndex = entries.value.indexOf(turn);
-        if (optimisticIndex < 0) return;
-        let position = optimisticIndex;
-        // 历史可能先于发送结果返回，确认后按轮次排列并保留本地气泡的键。
-        for (const [index, entry] of entries.value.entries()) {
-            if (entry === turn || entry.kind !== 'turn' || entry.round === null) continue;
-            if (entry.round === round) {
-                entries.value[index] = turn;
-                entries.value.splice(optimisticIndex, 1);
-                return;
-            }
-            if (entry.round > round) {
-                position = Math.min(position, index);
-                break;
-            }
-            position = Math.max(position, index);
+    async function deleteConversation(conversationId: number): Promise<boolean> {
+        if (busy.value || deletingConversation.value) {
+            if (busy.value) options.showAlert('请等当前回复完成后再删除会话。');
+            return false;
         }
-        if (position === optimisticIndex) return;
-        entries.value.splice(optimisticIndex, 1);
-        entries.value.splice(position, 0, turn);
-    }
-
-    async function revealReplies(turn: ChatTurn, data: ChatResponse, firstReplyDelay: Promise<void>,
-                                 startedAt: number, isCurrent: () => boolean) {
-        if (typeof data.created_at === 'number') turn.createdAt = data.created_at;
-        if (data.saved && data.conversation_round !== null) confirmRound(turn, data.conversation_round);
-        if (data.response.length) await firstReplyDelay;
-        if (!isCurrent()) return;
-        isTyping.value = false;
-        for (const [index, text] of data.response.entries()) {
-            if (!isCurrent()) return;
-            turn.replies.push(text);
-            options.scrollAfterRender(false);
-            if (index === 0) {
-                void nextTick(() => {
-                    if (!isCurrent()) return;
-                    performance.clearMeasures(firstReplyMetric);
-                    performance.measure(firstReplyMetric, {start: startedAt, end: performance.now()});
-                });
+        const isCurrent = currentSessionOperation();
+        if (options.confirmAction) {
+            const target = conversations.value.find(item => item.id === conversationId);
+            const label = target?.title ? `「${target.title}」` : '该会话';
+            const confirmed = await options.confirmAction({
+                title: '确认删除会话？',
+                description: `会话${label}及其聊天记录将永久删除，且无法恢复。`,
+                action: '删除会话',
+                destructive: true,
+            });
+            if (confirmed === null || !isCurrent()) return false;
+            if (busy.value || deletingConversation.value) {
+                if (busy.value) options.showAlert('请等当前回复完成后再删除会话。');
+                return false;
             }
-            if (index < data.response.length - 1) await waitForReplyDelay(Math.min(1000 + 100 * text.length, 5000));
         }
-        if (isCurrent() && !data.saved) options.showAlert('本轮对话未保存。回复仍可查看，请检查数据库连接。');
+        deletingConversation.value = true;
+        try {
+            await deleteConversationAPI(conversationId);
+            if (!isCurrent()) return false;
+            conversations.value = conversations.value.filter(item => item.id !== conversationId);
+            if (currentConversationId.value === conversationId) {
+                viewRevision++;
+                loadingConversation.value = false;
+                currentConversationId.value = null;
+                turns.value = [];
+                quote.value = null;
+            }
+            return true;
+        } catch (error) {
+            if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) {
+                return false;
+            }
+            if ((error as {status?: number})?.status === 404) {
+                conversations.value = conversations.value.filter(item => item.id !== conversationId);
+                if (currentConversationId.value === conversationId) {
+                    viewRevision++;
+                    loadingConversation.value = false;
+                    currentConversationId.value = null;
+                    turns.value = [];
+                    quote.value = null;
+                }
+            }
+            options.showAlert(error instanceof Error ? error.message : '删除会话失败');
+            return false;
+        } finally {
+            if (isCurrent()) deletingConversation.value = false;
+        }
     }
 
     function restoreCancelledDraft(rawUserText: string) {
@@ -237,9 +335,10 @@ export function useChat(options: ChatOptions) {
     }
 
     async function submitMessage(turn: ChatTurn) {
-        const isCurrent = currentOperation();
+        const isCurrent = currentViewOperation();
         const startedAt = performance.now();
         const turnId = makeTurnId();
+        const targetConversationId = currentConversationId.value;
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
         let settleCancel: (() => void) | undefined;
         const cancelGate = new Promise<never>((_, reject) => {
@@ -260,62 +359,148 @@ export function useChat(options: ChatOptions) {
             },
         };
         activeControl = control;
+        turn.failure = undefined;
+        turn.streamError = undefined;
+        turn.parts = [];
+        turn.answer = '';
         setBusy(true);
         cancellable.value = true;
+        isTyping.value = true;
         options.scrollAfterRender(true);
 
-        // 请求与显示延时并行。延时结束仍未收到回复时，才显示正在输入。
-        let responsePending = true;
-        const firstReplyDelay = waitForReplyDelay(firstReplyDelayMs).then(() => {
-            if (!responsePending || control.cancelled || !isCurrent()) return;
-            isTyping.value = true;
-            options.scrollAfterRender(false);
-        });
+        let firstOutputRecorded = false;
+        let endedByCancelEvent = false;
+
+        const recordFirstOutput = () => {
+            if (firstOutputRecorded) return;
+            firstOutputRecorded = true;
+            void nextTick(() => {
+                if (!isCurrent()) return;
+                performance.clearMeasures(firstReplyMetric);
+                performance.measure(firstReplyMetric, {start: startedAt, end: performance.now()});
+            });
+        };
 
         const removeAndRestore = () => {
-            entries.value = entries.value.filter(entry => entry !== turn);
+            turns.value = turns.value.filter(entry => entry !== turn);
             restoreCancelledDraft(turn.user);
         };
 
         try {
-            let data: ChatResponse;
             try {
-                const request = typeof cancelChatAPI === 'function'
-                    ? chatAPI(turn.user, {turnId: control.turnId, signal: control.controller?.signal})
-                    : chatAPI(turn.user);
-                data = await Promise.race([request, cancelGate]).finally(() => {
-                    responsePending = false;
-                    if (activeControl === control) cancellable.value = false;
+                const request = chatStreamAPI(turn.user, targetConversationId, {
+                    turnId: control.turnId,
+                    signal: control.controller?.signal,
+                    onEvent(event) {
+                        if (!isCurrent() || control.cancelled) return;
+                        switch (event.event) {
+                            case 'start':
+                                break;
+                            case 'token':
+                            case 'tool_start':
+                            case 'tool_end':
+                                turn.parts = reduceStreamParts(turn.parts, event);
+                                turn.answer = extractAnswerFromParts(turn.parts);
+                                if (turn.parts.length > 0) {
+                                    isTyping.value = false;
+                                    recordFirstOutput();
+                                }
+                                options.scrollAfterRender(false);
+                                break;
+                            case 'done': {
+                                isTyping.value = false;
+                                cancellable.value = false;
+                                turn.turnIndex = event.data.turn.turn_index;
+                                turn.parts = reduceStreamParts(turn.parts, event);
+                                turn.answer = event.data.turn.answer;
+                                turn.createdAt = event.data.turn.created_at;
+                                recordFirstOutput();
+                                if (event.data.conversation) {
+                                    currentConversationId.value = event.data.conversation.id;
+                                    promoteConversation(event.data.conversation);
+                                } else if (targetConversationId !== null && event.data.saved) {
+                                    const current = conversations.value.find(item => item.id === targetConversationId);
+                                    if (current) {
+                                        promoteConversation({
+                                            ...current,
+                                            updated_at: event.data.turn.created_at || Date.now(),
+                                        });
+                                    }
+                                }
+                                options.scrollAfterRender(false);
+                                if (!event.data.saved) {
+                                    options.showAlert('本轮对话未保存，请检查数据库连接。');
+                                }
+                                break;
+                            }
+                            case 'error': {
+                                isTyping.value = false;
+                                cancellable.value = false;
+                                const message = event.data.message || 'AI 处理失败，请稍后重试';
+                                turn.streamError = message;
+                                turn.parts = turn.parts.map(part =>
+                                    part.type === 'tool' && part.status === 'running'
+                                        ? {...part, args: {...part.args}, status: 'error'}
+                                        : clonePart(part)
+                                );
+                                options.scrollAfterRender(false);
+                                options.showAlert(message);
+                                break;
+                            }
+                            case 'cancelled':
+                                endedByCancelEvent = true;
+                                isTyping.value = false;
+                                cancellable.value = false;
+                                break;
+                        }
+                    },
                 });
+                await Promise.race([request, cancelGate]);
             } catch (error) {
                 if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) return;
-                finishReplyDelay?.();
                 isTyping.value = false;
                 if (control.cancelled || isUserCancelled(error)) {
                     removeAndRestore();
                     return;
                 }
                 if (error instanceof ChatNotStartedError) {
-                    turn.failure = error;
-                    options.showAlert(error.message);
+                    if ((error as {status?: number}).status === 404 && targetConversationId !== null) {
+                        conversations.value = conversations.value.filter(item => item.id !== targetConversationId);
+                        currentConversationId.value = null;
+                        turns.value = [];
+                        restoreCancelledDraft(turn.user);
+                        options.showAlert('该会话不存在或已在其他窗口删除，已切换到新对话并保留输入内容。');
+                    } else {
+                        turn.failure = error;
+                        options.showAlert(error.message);
+                    }
                 } else {
-                    await reconcileDelivery(turn, isCurrent);
+                    const message = error instanceof Error && error.message ? error.message : '聊天请求失败，请稍后重试';
+                    if (turn.parts.length > 0) {
+                        turn.streamError = message;
+                        turn.parts = turn.parts.map(part =>
+                            part.type === 'tool' && part.status === 'running'
+                                ? {...part, args: {...part.args}, status: 'error'}
+                                : clonePart(part)
+                        );
+                        options.scrollAfterRender(false);
+                    } else {
+                        removeAndRestore();
+                    }
+                    options.showAlert(message);
                 }
                 return;
             }
 
-            if (!isCurrent() || control.cancelled) {
-                if (control.cancelled && isCurrent()) removeAndRestore();
-                return;
+            if (isCurrent() && (control.cancelled || endedByCancelEvent)) {
+                removeAndRestore();
             }
-            await revealReplies(turn, data, firstReplyDelay, startedAt, isCurrent);
         } finally {
             if (activeControl === control) {
                 activeControl = null;
                 cancellable.value = false;
             }
             if (isCurrent()) {
-                finishReplyDelay?.();
                 isTyping.value = false;
                 setBusy(false);
             }
@@ -323,7 +508,7 @@ export function useChat(options: ChatOptions) {
     }
 
     async function sendMessage() {
-        if (busy.value || !options.canSend()) return;
+        if (busy.value || loadingConversation.value || deletingConversation.value || !options.canSend()) return;
         const body = draft.value.trim();
         if (!body) return;
         const composed = buildQuotedInput(body, quote.value);
@@ -336,14 +521,14 @@ export function useChat(options: ChatOptions) {
         draft.value = '';
         quote.value = null;
         const turn = reactive<ChatTurn>({
-            kind: 'turn',
             id: `local-${++nextId}`,
-            round: null,
+            turnIndex: null,
             user: composed,
-            replies: [],
-            ...(typeof cancelChatAPI === 'function' ? {createdAt: Date.now()} : {}),
+            answer: '',
+            parts: [],
+            createdAt: Date.now(),
         });
-        entries.value.push(turn);
+        turns.value.push(turn);
         await submitMessage(turn);
     }
 
@@ -357,25 +542,31 @@ export function useChat(options: ChatOptions) {
     }
 
     async function activateFailure(turn: ChatTurn) {
-        if (!turn.failure || !entries.value.includes(turn)) return;
+        if (!turn.failure || !turns.value.includes(turn)) return;
         if (!turn.failure.retryable) {
             options.showAlert(turn.failure.message);
             return;
         }
-        if (busy.value || !options.canSend()) return;
+        if (busy.value || loadingConversation.value || deletingConversation.value || !options.canSend()) return;
 
         turn.failure = undefined;
-        entries.value = entries.value.filter(entry => entry !== turn);
-        entries.value.push(turn);
+        turn.createdAt = Date.now();
+        turns.value = turns.value.filter(entry => entry !== turn);
+        turns.value.push(turn);
         await submitMessage(turn);
     }
 
     function clearHistory() {
-        revision++;
+        viewRevision++;
+        sessionRevision++;
         activeControl?.abort();
         activeControl = null;
-        finishReplyDelay?.();
-        entries.value = [];
+        conversations.value = [];
+        currentConversationId.value = null;
+        loadingConversation.value = false;
+        deletingConversation.value = false;
+        turns.value = [];
+        quote.value = null;
         cancellable.value = false;
         isTyping.value = false;
         setBusy(false);
@@ -384,13 +575,31 @@ export function useChat(options: ChatOptions) {
     function reset() {
         clearHistory();
         draft.value = '';
-        quote.value = null;
         performance.clearMeasures(firstReplyMetric);
     }
 
     return {
-        draft, quote, entries, busy, cancellable, isTyping,
-        setQuote, clearQuote, loadHistory, sendMessage, cancelSend,
-        activateFailure, clearHistory, reset,
+        conversations,
+        currentConversationId,
+        loadingConversation,
+        deletingConversation,
+        turns,
+        draft,
+        quote,
+        busy,
+        cancellable,
+        isTyping,
+        setQuote,
+        clearQuote,
+        loadConversations,
+        startNewConversation,
+        selectConversation,
+        renameConversation,
+        deleteConversation,
+        sendMessage,
+        cancelSend,
+        activateFailure,
+        clearHistory,
+        reset,
     };
 }

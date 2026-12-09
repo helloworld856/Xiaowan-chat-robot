@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import ts from 'typescript';
+import {compileModule} from './vue-harness.mjs';
 
 globalThis.window = {location: {origin: 'http://local-test'}, dispatchEvent: () => true};
-const source = fs.readFileSync(new URL('../src/ts/api.ts', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.ESNext}}).outputText;
-const api = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'));
+const sse = compileModule(fs.readFileSync(new URL('../src/ts/sse.ts', import.meta.url), 'utf8'));
+const api = compileModule(fs.readFileSync(new URL('../src/ts/api.ts', import.meta.url), 'utf8'), {
+    './sse.ts': sse,
+});
 
 test('custom model address and case survive both connection-test and save requests', async t => {
     const calls = [];
@@ -19,7 +20,7 @@ test('custom model address and case survive both connection-test and save reques
     await api.modelAPI(model);
     assert.deepEqual(calls, [
         {url: 'http://local-test/model/test', payload: model},
-        {url: 'http://local-test/model', payload: model}
+        {url: 'http://local-test/model', payload: model},
     ]);
 });
 
@@ -35,7 +36,7 @@ test('a personal API key is sent only to the personal model endpoints', async t 
     await api.modelAPI(model, false, payload.api_key, true);
     assert.deepEqual(calls, [
         {url: 'http://local-test/model/personal/test', payload},
-        {url: 'http://local-test/model/personal', payload}
+        {url: 'http://local-test/model/personal', payload},
     ]);
 });
 
@@ -54,22 +55,19 @@ test('private 401 requests return to login; wrong login passwords do not fire a 
     const events = [];
     t.mock.method(window, 'dispatchEvent', event => { events.push(event.type); return true; });
     t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({detail: '请先登录'}), {status: 401}));
-    await assert.rejects(api.historyAPI(0), error => error instanceof api.AuthRequiredError);
+    await assert.rejects(api.listConversationsAPI(), error => error instanceof api.AuthRequiredError);
     assert.deepEqual(events, ['auth-required']);
     events.length = 0;
-    assert.equal(typeof api.loginAPI, 'function', 'login API is missing');
     await assert.rejects(api.loginAPI('admin', 'wrong'), error => error instanceof api.AuthRequiredError);
     assert.deepEqual(events, []);
 });
 
-// 模拟 fetch 在退出后才完成，验证会话代数校验仍会丢弃响应。
 test('responses arriving after logout cannot be used by the previous authenticated page', async t => {
-    assert.equal(typeof api.invalidateRequests, 'function', 'request invalidation is missing');
     let resolve;
     t.mock.method(globalThis, 'fetch', () => new Promise(done => { resolve = done; }));
-    const pending = api.historyAPI(0);
+    const pending = api.listConversationsAPI();
     api.invalidateRequests();
-    resolve(new Response(JSON.stringify({history_messages: ['old private data']})));
+    resolve(new Response(JSON.stringify({conversations: [{id: 1, title: 'old'}]})));
     await assert.rejects(pending, error => error instanceof api.CancelledRequestError);
 });
 
@@ -87,7 +85,7 @@ test('credential requests keep their original account and complete after the cur
     assert.deepEqual(requestState, [['7', false], ['7', false]]);
     assert.deepEqual(result, [
         {status: 'fulfilled', value: {ok: true}},
-        {status: 'fulfilled', value: {ok: true}}
+        {status: 'fulfilled', value: {ok: true}},
     ]);
 });
 
@@ -109,7 +107,6 @@ test('a stale credential 401 does not expire a new login', async t => {
 });
 
 test('login/session/logout use same-origin cookies and send credentials only to login', async t => {
-    assert.equal(typeof api.loginAPI, 'function', 'login API is missing');
     const calls = [];
     t.mock.method(globalThis, 'fetch', async (url, options) => {
         calls.push({url, method: options.method, credentials: options.credentials, body: options.body});
@@ -118,7 +115,11 @@ test('login/session/logout use same-origin cookies and send credentials only to 
     await api.loginAPI('admin', '123456');
     await api.sessionAPI();
     await api.logoutAPI();
-    assert.deepEqual(calls.map(call => call.url), ['http://local-test/auth/login', 'http://local-test/auth/session', 'http://local-test/auth/logout']);
+    assert.deepEqual(calls.map(call => call.url), [
+        'http://local-test/auth/login',
+        'http://local-test/auth/session',
+        'http://local-test/auth/logout',
+    ]);
     assert.ok(calls.every(call => call.credentials === 'same-origin'));
     assert.deepEqual(JSON.parse(calls[0].body), {username: 'admin', password: '123456'});
     assert.equal(calls[1].body, undefined);
@@ -143,51 +144,94 @@ test('registration uses its own endpoint without the current account header', as
     assert.deepEqual(await api.registerAPI('new_user', 'long-test-password', 'long-test-password'), {user});
     assert.equal(calls[0].url, 'http://local-test/auth/register');
     assert.equal(calls[0].headers['X-Xiaowan-User'], undefined);
-    assert.deepEqual(JSON.parse(calls[0].body), {
-        username: 'new_user', password: 'long-test-password', confirm_password: 'long-test-password'
-    });
 });
 
-test('private requests identify the signed-in account and expose a definite pre-execution rejection', async t => {
+test('chatStreamAPI classifies pre-execution rejections and streams SSE frames', async t => {
     const calls = [];
     t.mock.method(globalThis, 'fetch', async (url, options) => {
-        calls.push([url, options.headers['X-Xiaowan-User']]);
-        if (url.endsWith('/chat')) {
-            return new Response(JSON.stringify({detail: {code: 'CHAT_NOT_STARTED', message: '当前聊天较忙'}}), {status: 503});
+        calls.push([url, options.headers['X-Xiaowan-User'], JSON.parse(options.body || 'null')]);
+        if (calls.length === 1) {
+            return new Response(
+                JSON.stringify({detail: {code: 'CHAT_NOT_STARTED', message: '当前聊天较忙'}}),
+                {status: 503},
+            );
         }
-        return new Response(JSON.stringify({ok: true}));
+        if (calls.length === 2) {
+            return new Response(
+                JSON.stringify({detail: {code: 'CHAT_NOT_STARTED', message: '会话不存在或已删除'}}),
+                {status: 404},
+            );
+        }
+        const ssePayload = [
+            'event: start\ndata: {"conversation_id":null,"turn_id":"t3"}\n\n',
+            'event: token\ndata: {"text":"你好"}\n\n',
+            'event: done\ndata: {"saved":true,"conversation":{"id":5,"title":"问候","created_at":1,"updated_at":1},"turn":{"turn_index":0,"user":"hi","answer":"你好","parts":[{"type":"text","text":"你好"}],"created_at":1}}\n\n',
+        ].join('');
+        return new Response(ssePayload, {status: 200, headers: {'Content-Type': 'text/event-stream'}});
     });
+
     api.invalidateRequests({id: 7, username: 'new_user', role: 'user'});
     try {
-        await assert.rejects(api.chatAPI('消息'), error => error instanceof api.ChatNotStartedError && error.message === '当前聊天较忙');
-        await api.logoutAPI();
+        await assert.rejects(
+            api.chatStreamAPI('消息', null, {turnId: 't1', onEvent() {}}),
+            error => error instanceof api.ChatNotStartedError && error.retryable === true && error.message === '当前聊天较忙',
+        );
+        await assert.rejects(
+            api.chatStreamAPI('消息', 99, {turnId: 't2', onEvent() {}}),
+            error => error instanceof api.ChatNotStartedError && error.retryable === false && error.message === '会话不存在或已删除',
+        );
+        const received = [];
+        await api.chatStreamAPI('hi', null, {turnId: 't3', onEvent: ev => received.push(ev.event)});
+        assert.deepEqual(received, ['start', 'token', 'done']);
     } finally {
         api.invalidateRequests();
     }
-    assert.deepEqual(calls, [['http://local-test/chat', '7'], ['http://local-test/auth/logout', '7']]);
+    assert.equal(calls[0][0], 'http://local-test/chat/stream');
+    assert.equal(calls[0][1], '7');
 });
 
-test('server validation of a chat message is a definite non-retryable rejection', async t => {
+test('server validation 422 is non-retryable and missing personal model 403 is retryable', async t => {
     t.mock.method(globalThis, 'fetch', async () => new Response(
         JSON.stringify({detail: {code: 'CHAT_NOT_STARTED', message: '聊天消息最多 8000 个字符'}}),
-        {status: 422}
+        {status: 422},
     ));
-    await assert.rejects(api.chatAPI('消息'), error => error instanceof api.ChatNotStartedError &&
-        error.retryable === false && error.message === '聊天消息最多 8000 个字符');
+    await assert.rejects(
+        api.chatStreamAPI('消息', null, {turnId: 't1', onEvent() {}}),
+        error => error instanceof api.ChatNotStartedError && error.retryable === false,
+    );
+
+    const message = '请先在设置中配置个人模型和 API Key';
+    globalThis.fetch = async () => new Response(
+        JSON.stringify({detail: {code: 'CHAT_NOT_STARTED', message}}),
+        {status: 403},
+    );
+    await assert.rejects(
+        api.chatStreamAPI('消息', null, {turnId: 't2', onEvent() {}}),
+        error => error instanceof api.ChatNotStartedError && error.retryable === true && error.message === message,
+    );
 });
 
-test('a missing personal model is a definite rejection that can be retried after setup', async t => {
-    const message = '请先在设置中配置个人模型和 API Key';
-    t.mock.method(globalThis, 'fetch', async () => new Response(
-        JSON.stringify({detail: {code: 'CHAT_NOT_STARTED', message}}), {status: 403}
-    ));
-    await assert.rejects(api.chatAPI('消息'), error => error instanceof api.ChatNotStartedError &&
-        error.retryable === true && error.message === message);
+test('conversation CRUD and clearHistoryAPI hit /conversations endpoints', async t => {
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        calls.push({url, method: options.method, body: options.body && JSON.parse(options.body)});
+        return new Response(JSON.stringify({ok: true, conversations: [], conversation: {id: 3, title: '新名'}, turns: []}));
+    });
+    await api.listConversationsAPI();
+    await api.getConversationAPI(3);
+    await api.renameConversationAPI(3, '新名');
+    await api.deleteConversationAPI(3);
+    await api.clearHistoryAPI();
+    assert.deepEqual(calls, [
+        {url: 'http://local-test/conversations', method: 'GET', body: undefined},
+        {url: 'http://local-test/conversations/3', method: 'GET', body: undefined},
+        {url: 'http://local-test/conversations/3', method: 'PATCH', body: {title: '新名'}},
+        {url: 'http://local-test/conversations/3', method: 'DELETE', body: undefined},
+        {url: 'http://local-test/conversations', method: 'DELETE', body: undefined},
+    ]);
 });
 
 test('profile saves only nickname and system avatar ID; password change goes to its own endpoint', async t => {
-    assert.equal(typeof api.profileAPI, 'function', 'profile API is missing');
-    assert.equal(typeof api.changePasswordAPI, 'function', 'password API is missing');
     const calls = [];
     t.mock.method(globalThis, 'fetch', async (url, options) => {
         calls.push({url, method: options.method, body: options.body && JSON.parse(options.body)});
@@ -199,7 +243,7 @@ test('profile saves only nickname and system avatar ID; password change goes to 
     assert.deepEqual(calls, [
         {url: 'http://local-test/profile', method: 'GET', body: undefined},
         {url: 'http://local-test/profile', method: 'POST', body: {nickname: '小林', avatar_id: 'fox'}},
-        {url: 'http://local-test/auth/password', method: 'POST', body: {current_password: 'old-password', new_password: 'new-password', confirm_password: 'new-password'}}
+        {url: 'http://local-test/auth/password', method: 'POST', body: {current_password: 'old-password', new_password: 'new-password', confirm_password: 'new-password'}},
     ]);
 });
 

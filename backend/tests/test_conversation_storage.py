@@ -1,18 +1,24 @@
-import asyncio
 import importlib.util
+import json
 import sqlite3
 import tempfile
-import threading
 import unittest
 from contextlib import closing, contextmanager
-from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from _imports import BACKEND_ROOT as ROOT
-
-from app.chat.memory import MemoryManager, load_history
+from app.chat.memory import (
+    ConversationMemory,
+    ConversationNotFound,
+    create_conversation_with_turn,
+    delete_conversation,
+    derive_conversation_title,
+    get_conversation_detail,
+    list_conversations,
+    rename_conversation,
+)
 
 
 class TestCursor:
@@ -20,13 +26,18 @@ class TestCursor:
         self.cursor = cursor
         self.pool = pool
 
+    @property
+    def lastrowid(self):
+        return self.cursor.lastrowid
+
     def execute(self, statement, params=()):
         if statement.startswith('DELETE') and self.pool.fail_delete:
             raise OSError('simulated delete failure')
-        if statement.startswith('INSERT INTO history_messages') and self.pool.fail_insert:
+        if statement.startswith('INSERT INTO conversation_turns') and self.pool.fail_insert:
             raise OSError('simulated insert failure')
-        sql = statement.replace('ON DUPLICATE KEY UPDATE', 'ON CONFLICT(user_id) DO UPDATE SET')
-        return self.cursor.execute(sql.replace('%s', '?'), params).rowcount
+        if statement.startswith('UPDATE conversations SET abstract') and self.pool.fail_summary_update:
+            raise OSError('simulated summary update failure')
+        return self.cursor.execute(statement.replace('%s', '?'), params).rowcount
 
     def fetchone(self):
         return self.cursor.fetchone()
@@ -36,22 +47,36 @@ class TestCursor:
 
 
 class SQLitePool:
-    """Exercise row filtering and transactions against an isolated SQL database."""
+    """用隔离的 SQLite 库验证多会话 SQL 过滤、事务原子性与故障恢复。"""
 
     def __init__(self, path):
         self.path = path
         self.in_use = 0
         self.fail_delete = False
         self.fail_insert = False
+        self.fail_summary_update = False
         self.lose_commit_ack = False
         with closing(sqlite3.connect(path)) as db:
             db.executescript('''
-                CREATE TABLE history_messages (
-                    user_id INTEGER, conversation_round INTEGER, user TEXT, assistant TEXT,
-                    created_at INTEGER,
-                    PRIMARY KEY (user_id, conversation_round)
+                CREATE TABLE conversations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    abstract TEXT NOT NULL,
+                    abstract_through_turn INTEGER NOT NULL DEFAULT -1,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
                 );
-                CREATE TABLE abstract_messages (user_id INTEGER PRIMARY KEY, abstract TEXT);
+                CREATE TABLE conversation_turns (
+                    conversation_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    turn_index INTEGER NOT NULL,
+                    user TEXT NOT NULL,
+                    answer TEXT NOT NULL,
+                    parts TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    PRIMARY KEY (conversation_id, turn_index)
+                );
             ''')
 
     @contextmanager
@@ -77,191 +102,173 @@ class SQLitePool:
                 self.in_use -= 1
 
 
-class FakeAgent:
-    def __init__(self, handler):
-        self.handler = handler
-
-    def invoke(self, request, config=None):
-        text = self.handler(request['messages'][0]['content'])
-        return {'messages': [SimpleNamespace(content=text)]}
-
-
-def message(round_id, text):
-    return {'conversation_round': round_id, 'user': text, 'assistant': ['first|||part', '第二条']}
+def make_turn(turn_index: int, user_text: str, answer_text: str = '助手答复', created_at: int = 1764150000000) -> dict:
+    return {
+        'turn_index': turn_index,
+        'user': user_text,
+        'answer': answer_text,
+        'parts': [{'type': 'text', 'text': answer_text}],
+        'created_at': created_at + turn_index * 1000,
+    }
 
 
-class MemoryIsolationTests(unittest.TestCase):
+class ConversationStorageTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.pool = SQLitePool(Path(folder.name) / 'storage.sqlite')
+        self.pool = SQLitePool(Path(folder.name) / 'conversations.sqlite')
 
-    # 用相同轮次验证 SQL 隔离依赖账号 ID，而非轮次全局唯一。
-    def test_two_accounts_can_save_same_round_and_restore_only_owned_history(self):
-        account_a = MemoryManager(1, self.pool.connection)
-        self.assertTrue(account_a.record_message(message(0, 'A')))
-        self.assertTrue(account_a.record_message(message(1, 'AA')))
-        self.assertFalse(account_a.record_message(message(1, 'failed duplicate')))
+    def test_derive_conversation_title_strips_quote_header_and_truncates(self):
+        quoted = '【引用 小晚：杭州今天晴 18°C】\n请帮我写一份三天两夜的杭州西湖与良渚出行清单，越详细越好，涵盖交通接驳、住宿与餐饮建议'
+        title = derive_conversation_title(quoted)
+        self.assertFalse(title.startswith('【引用'))
+        self.assertTrue(title.endswith('…'))
+        self.assertLessEqual(len(title), 37)
+        self.assertEqual(derive_conversation_title('   \n\t '), '新对话')
 
-        account_b = MemoryManager(2, self.pool.connection)
-        self.assertEqual(account_b.history_cache, [])
-        self.assertTrue(account_b.record_message(message(0, 'B')))
+    def test_multi_conversation_crud_and_cross_account_isolation(self):
+        saved_a1, conv_a1, mem_a1 = create_conversation_with_turn(
+            self.pool.connection, 1, '第一个任务', make_turn(0, 'A1 首问', created_at=1000),
+        )
+        saved_a2, conv_a2, _ = create_conversation_with_turn(
+            self.pool.connection, 1, '第二个任务', make_turn(0, 'A2 首问', created_at=2000),
+        )
+        saved_b1, conv_b1, _ = create_conversation_with_turn(
+            self.pool.connection, 2, 'B 的任务', make_turn(0, 'B1 首问', created_at=3000),
+        )
+        self.assertTrue(saved_a1 and saved_a2 and saved_b1)
 
-        restored = MemoryManager(1, self.pool.connection)
-        self.assertEqual(restored.history_cache, [message(0, 'A'), message(1, 'AA')])
-        self.assertEqual(restored.next_round, 2)
-        self.assertEqual(account_a.history_cache, restored.history_cache)
-        self.assertEqual(load_history(self.pool.connection, 2, 0), [message(0, 'B')])
-        self.assertEqual(load_history(self.pool.connection, 1, -1), [message(1, 'AA')])
+        # 按 updated_at 降序排列；A1 新增第二轮后升至列表首位。
+        self.assertEqual([c['id'] for c in list_conversations(self.pool.connection, 1)], [conv_a2['id'], conv_a1['id']])
+        ok, updated_a1 = mem_a1.record_turn(make_turn(1, 'A1 追问', created_at=5000))
+        self.assertTrue(ok)
+        self.assertEqual(updated_a1['updated_at'], 6000)
+        self.assertEqual([c['id'] for c in list_conversations(self.pool.connection, 1)], [conv_a1['id'], conv_a2['id']])
 
-    def test_history_sign_controls_order_and_absolute_value_limits_count(self):
-        account = MemoryManager(1, self.pool.connection)
-        for round_id in range(3):
-            self.assertTrue(account.record_message(message(round_id, str(round_id))))
-        for count, front, expected in ((2, True, [0, 1]), (2, False, [2, 1]),
-                                       (-2, True, [2, 1]), (-2, False, [0, 1])):
-            with self.subTest(count=count, front=front):
-                rows = load_history(self.pool.connection, 1, count, front)
-                self.assertEqual([row['conversation_round'] for row in rows], expected)
+        # 跨账号严格隔离：账号 2 无法读取、重命名、加载或删除账号 1 的会话。
+        self.assertIsNone(get_conversation_detail(self.pool.connection, 2, conv_a1['id']))
+        self.assertIsNone(rename_conversation(self.pool.connection, 2, conv_a1['id'], '越权改名'))
+        self.assertFalse(delete_conversation(self.pool.connection, 2, conv_a1['id']))
+        with self.assertRaises(ConversationNotFound):
+            ConversationMemory(2, conv_a1['id'], self.pool.connection)
 
-    def test_history_endpoint_validates_count_and_caps_unbounded_requests(self):
-        from pydantic import ValidationError
-        from app.api.history import HistoryRequest, history
+        renamed = rename_conversation(self.pool.connection, 1, conv_a1['id'], '  已重命名任务  ')
+        self.assertEqual(renamed['title'], '已重命名任务')
+        detail = get_conversation_detail(self.pool.connection, 1, conv_a1['id'])
+        self.assertEqual(detail['conversation']['title'], '已重命名任务')
+        self.assertEqual([t['user'] for t in detail['turns']], ['A1 首问', 'A1 追问'])
 
-        for count in (-10001, 10001):
-            with self.subTest(count=count), self.assertRaises(ValidationError):
-                HistoryRequest(num=count, front=True)
-        connection = self.pool.connection
-        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=SimpleNamespace(connection=connection))),
-                                  state=SimpleNamespace(user=SimpleNamespace(id=1)))
-        for count in (-10000, 10000):
-            with self.subTest(count=count), patch('app.api.history.load_history', return_value=[]) as load:
-                history(HistoryRequest(num=count, front=True), request)
-                load.assert_called_once_with(connection, 1, count, True)
-        for count in (0, None):
-            for front, expected in ((True, [0, 1]), (False, [1, 0])):
-                with (self.subTest(count=count, front=front),
-                      patch('app.api.history.load_history', return_value=[message(1, '新'), message(0, '旧')]) as load):
-                    reply = history(HistoryRequest(num=count, front=front), request)
-                    load.assert_called_once_with(connection, 1, 10000, False)
-                    self.assertEqual(reply.num, count)
-                    self.assertEqual([row['conversation_round'] for row in reply.history_messages], expected)
+        self.assertTrue(delete_conversation(self.pool.connection, 1, conv_a1['id']))
+        self.assertIsNone(get_conversation_detail(self.pool.connection, 1, conv_a1['id']))
+        self.assertEqual([c['id'] for c in list_conversations(self.pool.connection, 2)], [conv_b1['id']])
 
-    def test_bounded_cache_compresses_oldest_database_rows_and_recovers_after_commit(self):
+    def test_rolling_compression_summarizes_oldest_turns_while_preserving_full_ui_turns(self):
+        prompts = []
+
+        def summarize(messages):
+            prompts.append(messages[-1]['content'])
+            return SimpleNamespace(content=[
+                {'type': 'reasoning', 'reasoning': 'private reasoning'},
+                {'type': 'text', 'text': f'累计摘要-{len(prompts)}'},
+            ])
+
         with (
             patch('app.chat.memory.HISTORY_CACHE_LIMIT', 4),
             patch('app.chat.memory.HISTORY_COMPRESSION_BATCH_SIZE', 2),
         ):
-            account = MemoryManager(1, self.pool.connection)
-            other = MemoryManager(2, self.pool.connection)
-            self.assertTrue(other.record_message(message(0, 'another account')))
-            for round_id in range(7):
-                self.assertTrue(account.record_message(message(round_id, f'private-{round_id}')))
-            self.assertEqual([row['conversation_round'] for row in account.history_cache], [3, 4, 5, 6])
-            self.assertTrue(account.has_older_history)
+            _, conv, memory = create_conversation_with_turn(
+                self.pool.connection, 1, '长会话', make_turn(0, 'round-0'),
+            )
+            for idx in range(1, 6):
+                self.assertTrue(memory.record_turn(make_turn(idx, f'round-{idx}'))[0])
 
-            restored = MemoryManager(1, self.pool.connection)
-            self.assertEqual(restored.history_cache, account.history_cache)
-            prompts = []
+            reloaded = ConversationMemory(1, conv['id'], self.pool.connection)
+            self.assertTrue(reloaded.has_older_history)
+            self.assertEqual([t['turn_index'] for t in reloaded.history_cache], [2, 3, 4, 5])
 
-            def summarize(prompt):
-                prompts.append(prompt)
-                return f'summary-{len(prompts)}'
+            # 压缩库里最早的 0、1 两轮；界面读取会话详情仍保留完整 6 轮。
+            reloaded.compress_history(SimpleNamespace(invoke=summarize))
+            self.assertIn('round-0', prompts[0])
+            self.assertIn('round-1', prompts[0])
+            self.assertNotIn('round-2', prompts[0])
+            self.assertEqual(reloaded.abstract_cache, '累计摘要-1')
+            self.assertEqual(reloaded.abstract_through_turn, 1)
+            self.assertFalse(reloaded.has_older_history)
+            self.assertEqual([t['turn_index'] for t in reloaded.history_cache], [2, 3, 4, 5])
 
-            agent = FakeAgent(summarize)
+            ui_detail = get_conversation_detail(self.pool.connection, 1, conv['id'])
+            self.assertEqual(len(ui_detail['turns']), 6)
+
+            # 模拟提交确认丢失：下次 refresh 自动同步数据库里已更新的摘要与游标。
             self.pool.lose_commit_ack = True
-            restored.compress_history(agent)
-            restored.refresh_if_needed()
-            self.assertEqual(restored.abstract_cache, 'summary-1')
-            self.assertTrue(restored.has_older_history)
-            with self.assertLogs('xiaowan', level='INFO') as recorded:
-                restored.compress_history(agent)
-            events = '\n'.join(recorded.output)
-            self.assertIn('event=history_compression outcome=succeeded rounds=2 through_round=3', events)
-            self.assertNotIn('private-', events)
-            self.assertNotIn('summary-2', events)
-
-            self.assertIn('private-0', prompts[0])
-            self.assertIn('private-1', prompts[0])
-            self.assertNotIn('private-2', prompts[0])
-            self.assertNotIn('another account', prompts[0])
-            self.assertIn('summary-1', prompts[1])
-            self.assertIn('private-2', prompts[1])
-            self.assertIn('private-3', prompts[1])
-            self.assertNotIn('private-4', prompts[1])
-            self.assertFalse(restored.has_older_history)
-            self.assertEqual(restored.next_round, 7)
-            self.assertEqual([row['conversation_round'] for row in restored.history_cache], [4, 5, 6])
-            self.assertEqual(load_history(self.pool.connection, 1, 0), restored.history_cache)
-            self.assertEqual(load_history(self.pool.connection, 2, 0), [message(0, 'another account')])
-
-    def test_summary_and_history_changes_are_atomic_and_scoped(self):
-        account_a = MemoryManager(1, self.pool.connection)
-        account_b = MemoryManager(2, self.pool.connection)
-        for round_id in range(2):
-            self.assertTrue(account_a.record_message(message(round_id, 'private-A')))
-            self.assertTrue(account_b.record_message(message(round_id, 'private-B')))
-        account_b.compress_history(FakeAgent(lambda _: 'existing-summary-B'))
-
-        def summarize(prompt):
-            self.assertEqual(self.pool.in_use, 0)
-            self.assertIn('private-A', prompt)
-            self.assertNotIn('private-B', prompt)
-            return 'summary-A'
-
-        self.pool.fail_delete = True
-        account_a.compress_history(FakeAgent(summarize))
-        self.assertEqual(account_a.abstract_cache, '')
-        self.assertEqual(len(account_a.history_cache), 2)
-        restored = MemoryManager(1, self.pool.connection)
-        self.assertEqual(restored.abstract_cache, '')
-        self.assertEqual(len(restored.history_cache), 2)
-
-        self.pool.fail_delete = False
-        account_a.compress_history(FakeAgent(summarize))
-        restored = MemoryManager(1, self.pool.connection)
-        self.assertEqual(restored.abstract_cache, 'summary-A')
-        self.assertEqual(restored.history_cache, [message(1, 'private-A')])
-        self.assertEqual(restored.next_round, 2)
-        other = MemoryManager(2, self.pool.connection)
-        self.assertEqual(other.abstract_cache, 'existing-summary-B')
-        self.assertEqual(other.history_cache, [message(1, 'private-B')])
-
-    def test_summary_accepts_model_text_blocks(self):
-        account = MemoryManager(1, self.pool.connection)
-        for round_id in range(2):
-            self.assertTrue(account.record_message(message(round_id, 'previous message')))
-        account.compress_history(FakeAgent(lambda _: [
-            {'type': 'reasoning', 'reasoning': 'private reasoning'},
-            {'type': 'text', 'text': '有效摘要'},
-        ]))
-
-        restored = MemoryManager(1, self.pool.connection)
-        self.assertEqual(restored.abstract_cache, '有效摘要')
-        self.assertEqual(restored.history_cache, [message(1, 'previous message')])
-
-    def test_timestamps_are_persisted_and_strip_prompt_metadata(self):
-        from app.chat.memory import prompt_history
-
-        account_a = MemoryManager(1, self.pool.connection)
-        account_b = MemoryManager(2, self.pool.connection)
-        stamped = {**message(0, '带时间的消息'), 'created_at': 1764150000123}
-        legacy = message(1, '无时间的旧消息')
-        self.assertTrue(account_a.record_message(stamped))
-        self.assertTrue(account_a.record_message(legacy))
-        self.assertTrue(account_b.record_message({**message(0, 'B的消息'), 'created_at': 1764150000999}))
-
-        rows = load_history(self.pool.connection, 1, 0)
-        self.assertEqual(rows[0]['created_at'], 1764150000123)
-        self.assertNotIn('created_at', rows[1])
-        self.assertEqual(prompt_history(rows), [message(0, '带时间的消息'), legacy])
-        self.assertEqual(len(load_history(self.pool.connection, 2, 0)), 1)
+            reloaded.compress_history(SimpleNamespace(invoke=summarize))
+            reloaded.refresh_if_needed()
+            self.assertEqual(reloaded.abstract_cache, '累计摘要-2')
+            self.assertEqual(reloaded.abstract_through_turn, 3)
+            self.assertEqual([t['turn_index'] for t in reloaded.history_cache], [4, 5])
+            self.assertEqual(reloaded.next_turn_index, 6)
 
 
-@unittest.skipUnless(importlib.util.find_spec('langgraph'), 'requires LangGraph')
-class GraphOutputTests(unittest.TestCase):
+class ConversationsAPITests(unittest.IsolatedAsyncioTestCase):
+    async def test_conversations_http_endpoints_validate_and_isolate_accounts(self):
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from app.accounts.models import User
+        from app.api.conversations import router as conversations_router
+        from app.chat.scheduler import ChatSessions
+        from app.database.schema import reset_chat_history
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        pool = SQLitePool(Path(folder.name) / 'api.sqlite')
+        sessions = ChatSessions(pool.connection)
+        self.addAsyncCleanup(sessions.drain)
+
+        _, conv_a, _ = create_conversation_with_turn(pool.connection, 1, '会话 A', make_turn(0, 'A 问题'))
+        _, conv_b, _ = create_conversation_with_turn(pool.connection, 2, '会话 B', make_turn(0, 'B 问题'))
+
+        app = FastAPI()
+        app.state.db = pool
+        app.state.chat = sessions
+        app.include_router(conversations_router)
+        current_user = User(1, 'Alice', 'user')
+
+        @app.middleware('http')
+        async def auth_stub(request, call_next):
+            request.state.user = current_user
+            return await call_next(request)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+            listed = await client.get('/conversations')
+            self.assertEqual(listed.status_code, 200)
+            self.assertEqual([c['id'] for c in listed.json()['conversations']], [conv_a['id']])
+
+            detail = await client.get(f"/conversations/{conv_a['id']}")
+            self.assertEqual(detail.status_code, 200)
+            self.assertEqual(detail.json()['turns'][0]['user'], 'A 问题')
+
+            self.assertEqual((await client.get(f"/conversations/{conv_b['id']}")).status_code, 404)
+            self.assertEqual((await client.patch(f"/conversations/{conv_a['id']}", json={'title': '   '})).status_code, 422)
+
+            patched = await client.patch(f"/conversations/{conv_a['id']}", json={'title': '  新标题  '})
+            self.assertEqual(patched.status_code, 200)
+            self.assertEqual(patched.json()['conversation']['title'], '新标题')
+
+            self.assertEqual((await client.delete(f"/conversations/{conv_b['id']}")).status_code, 404)
+            self.assertEqual((await client.delete(f"/conversations/{conv_a['id']}")).status_code, 200)
+            self.assertEqual((await client.get('/conversations')).json()['conversations'], [])
+
+            # DELETE /conversations 仅清空当前登录账号，不影响账号 2。
+            create_conversation_with_turn(pool.connection, 1, '待清空', make_turn(0, '内容'))
+            self.assertEqual((await client.delete('/conversations')).status_code, 200)
+            self.assertEqual(list_conversations(pool.connection, 1), [])
+            self.assertEqual([c['id'] for c in list_conversations(pool.connection, 2)], [conv_b['id']])
+
+
+@unittest.skipUnless(importlib.util.find_spec('langchain_core'), 'requires langchain_core')
+class MultiConversationAgentIsolationTests(unittest.IsolatedAsyncioTestCase):
     def test_token_usage_accepts_standard_metadata_and_ignores_invalid_values(self):
-        from app.chat.nodes import get_total_tokens
+        from app.chat.workflow import get_total_tokens
 
         self.assertEqual(get_total_tokens(SimpleNamespace(
             usage_metadata={'total_tokens': 42},
@@ -273,171 +280,59 @@ class GraphOutputTests(unittest.TestCase):
         for invalid in (None, '23', {}, True, -1):
             with self.subTest(invalid=invalid):
                 self.assertEqual(get_total_tokens(SimpleNamespace(
-                    response_metadata={'token_usage': {'total_tokens': invalid}},
+                    usage_metadata={'total_tokens': invalid},
                 )), 0)
 
-
-@unittest.skipUnless(
-    all(importlib.util.find_spec(name) is not None for name in ('langgraph', 'tokenizers')),
-    'install declared LangGraph and Transformers dependencies for the real graph test',
-)
-class ConversationGraphTests(unittest.IsolatedAsyncioTestCase):
-    async def test_unexpected_model_field_types_do_not_break_following_turn(self):
+    async def test_conversations_and_accounts_keep_isolated_contexts_and_skip_failed_saves(self):
+        from langchain_core.messages import AIMessageChunk
         from app.accounts.models import User
         from app.chat.scheduler import ChatSessions
 
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        pool = SQLitePool(Path(folder.name) / 'graph.sqlite')
-        user = User(1, 'First', 'admin')
+        pool = SQLitePool(Path(folder.name) / 'isolated.sqlite')
         sessions = ChatSessions(pool.connection)
         self.addAsyncCleanup(sessions.drain)
-        monologue = '[' * 600 + '"nested"' + ']' * 600
-        reply = '{"reply":["回复"],"inner monologue":' + monologue + '}'
-        agents = (
-            FakeAgent(lambda _: '{"intent":{}}'),
-            FakeAgent(lambda _: 'summary'),
-            FakeAgent(lambda _: reply),
-        )
+
+        observed_histories = []
+
+        class InspectingModel:
+            def stream(self, messages):
+                texts = [m.content for m in messages if getattr(m, 'type', '') in ('human', 'ai')]
+                observed_histories.append(texts)
+                yield AIMessageChunk(content=f'reply:{texts[-1]}')
+
+        agents = (InspectingModel(), InspectingModel())
+        user_a = User(1, 'Alice', 'admin')
+        user_b = User(2, 'Bob', 'admin')
+
         with (
             patch.object(ChatSessions, '_snapshot_agents', return_value=agents),
-            patch('app.chat.nodes.count_tokens', return_value=1),
+            patch('app.chat.workflow.count_tokens', return_value=1),
         ):
-            first = await sessions.send(user, 'first turn')
-            self.assertTrue((await sessions.send(user, 'second turn'))['saved'])
-        self.assertTrue(first['saved'])
-        self.assertEqual(first['ai_response'], ['回复'])
-        self.assertIsInstance(first['analysis_result']['intent'], str)
-        self.assertEqual(first['ai_monologue'], [])
+            r_a1 = await sessions.send(user_a, 'A-conv1-turn0')
+            cid_a1 = r_a1['conversation']['id']
 
-    async def test_next_turn_follows_committed_history_after_failed_save(self):
-        from app.accounts.models import User
-        from app.chat.scheduler import ChatSessions
-
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        pool = SQLitePool(Path(folder.name) / 'graph.sqlite')
-        user = User(1, 'First', 'admin')
-        sessions = ChatSessions(pool.connection)
-        self.addAsyncCleanup(sessions.drain)
-        prompts = []
-
-        def analyze(prompt):
-            prompts.append(prompt)
-            return '{"intent":"对话"}'
-
-        agents = (FakeAgent(analyze), FakeAgent(lambda _: 'summary'), FakeAgent(lambda _: '{"reply":["回复"]}'))
-        with (
-            patch.object(ChatSessions, '_snapshot_agents', return_value=agents),
-            patch('app.chat.nodes.count_tokens', return_value=1),
-        ):
+            # 模拟本轮落库失败：下一轮不应把未落库的消息放进上下文。
             pool.fail_insert = True
-            failed = await sessions.send(user, 'failed insert')
+            failed = await sessions.send(user_a, 'A-unsaved', conversation_id=cid_a1)
             self.assertFalse(failed['saved'])
-            self.assertEqual(failed['message']['conversation_round'], 0)
             pool.fail_insert = False
-            pool.lose_commit_ack = True
-            self.assertFalse((await sessions.send(user, 'committed without acknowledgement'))['saved'])
-            self.assertNotIn('failed insert', prompts[-1])
-            saved = await sessions.send(user, 'next turn')
-            self.assertTrue(saved['saved'])
-            self.assertEqual(saved['message']['conversation_round'], 1)
-            self.assertIn('committed without acknowledgement', prompts[-1])
-        self.assertEqual(
-            [(row['conversation_round'], row['user']) for row in load_history(pool.connection, user.id, 0)],
-            [(0, 'committed without acknowledgement'), (1, 'next turn')],
-        )
 
-    async def test_next_turn_recovers_summary_after_lost_commit_acknowledgement(self):
-        from app.accounts.models import User
-        from app.chat.scheduler import ChatSessions
-        from app.chat.workflow import create_graph
+            r_a1_next = await sessions.send(user_a, 'A-conv1-turn1', conversation_id=cid_a1)
+            self.assertTrue(r_a1_next['saved'])
+            self.assertEqual(r_a1_next['turn']['turn_index'], 1)
 
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        pool = SQLitePool(Path(folder.name) / 'graph.sqlite')
-        user = User(1, 'First', 'admin')
-        sessions = ChatSessions(pool.connection, graph_factory=partial(create_graph, compression_tokens=8))
-        self.addAsyncCleanup(sessions.drain)
-        prompts = []
+            # 同一账号新建第二个会话：不应携带第一个会话的上下文。
+            r_a2 = await sessions.send(user_a, 'A-conv2-turn0', conversation_id=None)
+            self.assertNotEqual(r_a2['conversation']['id'], cid_a1)
 
-        def analyze(prompt):
-            prompts.append(prompt)
-            return '{"intent":"对话"}'
+            # 另一账号发送消息：完全隔离。
+            r_b1 = await sessions.send(user_b, 'B-conv1-turn0')
+            self.assertTrue(r_b1['saved'])
 
-        agents = (
-            FakeAgent(analyze),
-            FakeAgent(lambda _: 'committed summary'),
-            FakeAgent(lambda _: '{"reply":["回复"]}'),
-        )
-        with (
-            patch.object(ChatSessions, '_snapshot_agents', return_value=agents),
-            patch('app.chat.nodes.count_tokens', side_effect=(1, 1, 0)),
-        ):
-            await sessions.send(user, 'first turn')
-            await sessions.send(user, 'second turn')
-            pool.lose_commit_ack = True
-            self.assertTrue((await sessions.send(user, 'compression turn'))['saved'])
-            await sessions.send(user, 'next turn')
-        self.assertIn('committed summary', prompts[-1])
-        self.assertNotIn('first turn', prompts[-1])
-        self.assertIn('second turn', prompts[-1])
-
-    async def test_same_account_reuses_graph_and_other_account_remains_isolated(self):
-        from app.chat.scheduler import ChatSessions
-
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        pool = SQLitePool(Path(folder.name) / 'graph.sqlite')
-        from app.accounts.models import User
-
-        first_user = User(1, 'First', 'admin')
-        second_user = User(2, 'Second', 'admin')
-        sessions = ChatSessions(pool.connection, wait_timeout=3)
-        first_entered = threading.Event()
-        release = threading.Event()
-        self.addCleanup(release.set)
-        observed = []
-
-        def analysis(prompt):
-            observed.append(prompt)
-            if 'private-A-first' in prompt and not first_entered.is_set():
-                first_entered.set()
-                release.wait(3)
-            return '{"intent":"对话"}'
-
-        agents = (
-            FakeAgent(analysis),
-            FakeAgent(lambda _: 'summary'),
-            FakeAgent(lambda _: '{"reply":["回复"]}'),
-        )
-        with (
-            patch.object(ChatSessions, '_snapshot_agents', return_value=agents),
-            patch('app.chat.nodes.count_tokens', return_value=1),
-        ):
-            first = asyncio.create_task(sessions.send(first_user, 'private-A-first'))
-            second = None
-            try:
-                self.assertTrue(await asyncio.to_thread(first_entered.wait, 3))
-                account_a = sessions._users[1].runtime
-                second = asyncio.create_task(sessions.send(first_user, 'private-A-second'))
-                other_result = await asyncio.wait_for(sessions.send(second_user, 'private-B'), 1)
-                self.assertFalse(first.done())
-                self.assertFalse(second.done())
-            finally:
-                release.set()
-                first_result = await first
-                if second is not None:
-                    second_result = await second
-            account_b = sessions._users[2].runtime
-            self.assertIs(sessions._users[1].runtime, account_a)
-            self.assertIsNot(account_a.graph, account_b.graph)
-            self.assertIsNot(account_a.memorier, account_b.memorier)
-            self.assertIsNot(account_a.state['message'], account_b.state['message'])
-            self.assertTrue(all(result['saved'] for result in (first_result, second_result, other_result)))
-            self.assertEqual([row['conversation_round'] for row in account_a.memorier.history_cache], [0, 1])
-            self.assertEqual([row['conversation_round'] for row in account_b.memorier.history_cache], [0])
-            b_prompt = next(prompt for prompt in observed if 'private-B' in prompt)
-            a_prompt = next(prompt for prompt in observed if 'private-A-second' in prompt)
-            self.assertNotIn('private-A', b_prompt)
-            self.assertIn('private-A-first', a_prompt)
+        # 核对模型实际收到的上下文序列。
+        self.assertEqual(observed_histories[0], ['A-conv1-turn0'])
+        self.assertEqual(observed_histories[2], ['A-conv1-turn0', 'reply:A-conv1-turn0', 'A-conv1-turn1'])
+        self.assertEqual(observed_histories[3], ['A-conv2-turn0'])
+        self.assertEqual(observed_histories[4], ['B-conv1-turn0'])

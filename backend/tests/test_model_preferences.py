@@ -9,26 +9,29 @@ import httpx
 from app.llm import factory
 
 
+class FakeClient(dict):
+    def bind_tools(self, tools):
+        return FakeClient({**self, 'bound_tools': tools})
+
+
 class ModelSettingsTests(unittest.TestCase):
-    def test_official_deepseek_reply_only_requests_json_output(self):
+    def test_create_agents_builds_summary_and_tool_bound_agent_without_forced_json_mode(self):
         with patch.dict(sys.modules, {
-            'langchain_openai': types.SimpleNamespace(ChatOpenAI=lambda **options: options),
-        }), patch.object(factory, 'create_agent', side_effect=lambda **kwargs: kwargs):
-            for base_url in ('https://api.deepseek.com', 'https://api.deepseek.com/v1/'):
+            'langchain_openai': types.SimpleNamespace(ChatOpenAI=lambda **options: FakeClient(options)),
+        }):
+            for base_url in ('https://api.deepseek.com', 'https://api.deepseek.com/v1/', 'https://example.com/v1'):
                 with self.subTest(base_url=base_url):
-                    analysis, summary, reply = factory.create_agents(
+                    summary, agent = factory.create_agents(
                         'deepseek', 'test-placeholder', 'deepseek-v4-flash', base_url=base_url, adapter='openai',
                     )
-                    self.assertNotIn('extra_body', analysis['model'])
-                    self.assertNotIn('extra_body', summary['model'])
-                    self.assertEqual(reply['model']['extra_body']['response_format'], {'type': 'json_object'})
-                    self.assertIs(reply['tools'], factory.CHAT_TOOLS)
+                    self.assertNotIn('extra_body', summary)
+                    self.assertNotIn('bound_tools', summary)
+                    self.assertEqual(summary['temperature'], 0.1)
+                    self.assertNotIn('extra_body', agent)
+                    self.assertEqual(agent['temperature'], 0.3)
+                    self.assertIs(agent['bound_tools'], factory.CHAT_TOOLS)
 
-            custom = factory.create_agents('deepseek', 'test-placeholder', 'custom',
-                                           base_url='https://example.com/v1', adapter='openai')
-            self.assertNotIn('extra_body', custom[2]['model'])
-
-    def test_deepseek_sends_json_mode_alongside_existing_tools(self):
+    def test_agent_model_sends_bound_tools_for_markdown_output(self):
         requests = []
 
         def complete(request):
@@ -36,20 +39,21 @@ class ModelSettingsTests(unittest.TestCase):
             return httpx.Response(200, json={
                 'id': 'test-completion', 'created': 1, 'object': 'chat.completion', 'model': 'deepseek-v4-flash',
                 'choices': [{'index': 0, 'finish_reason': 'stop',
-                             'message': {'role': 'assistant', 'content': '{"reply":["测试回复"]}'}}],
+                             'message': {'role': 'assistant', 'content': '## 结论\n直接输出 Markdown。'}}],
             })
 
         with httpx.Client(transport=httpx.MockTransport(complete), trust_env=False) as client:
             clients = types.SimpleNamespace(Client=lambda **_: client, AsyncClient=httpx.AsyncClient)
             with patch.object(factory, 'httpx', clients):
-                _, _, reply = factory.create_agents('deepseek', 'test-placeholder', 'deepseek-v4-flash',
-                                                    base_url='https://api.deepseek.com', adapter='openai')
-            result = reply.invoke({'messages': [{'role': 'user', 'content': '返回一条 JSON 消息。'}]})
+                _, agent = factory.create_agents('deepseek', 'test-placeholder', 'deepseek-v4-flash',
+                                                 base_url='https://api.deepseek.com', adapter='openai')
+            result = agent.invoke([{'role': 'user', 'content': '给一份简短结论。'}])
 
         request, = requests
-        self.assertEqual(request['response_format'], {'type': 'json_object'})
+        self.assertNotIn('response_format', request)
         self.assertIn('get_current_time', {tool['function']['name'] for tool in request['tools']})
-        self.assertEqual(json.loads(result['messages'][-1].content), {'reply': ['测试回复']})
+        self.assertIn('get_weather', {tool['function']['name'] for tool in request['tools']})
+        self.assertIn('Markdown', result.content)
 
     def test_admin_model_switch_leaves_other_runtime_and_existing_snapshot_unchanged(self):
         from app.llm.schemas import ModelSettings
@@ -59,10 +63,9 @@ class ModelSettingsTests(unittest.TestCase):
         other = AdminModelRuntime()
         previous = ModelSettings(model_merchant='deepseek', model_name='previous')
         replacement = ModelSettings(model_merchant='deepseek', model_name='replacement')
-        first_agents = (object(), object(), object())
-        next_agents = (object(), object(), object())
+        first_agents = (object(), object())
+        next_agents = (object(), object())
         active.publish(previous, first_agents)
-        # 模拟聊天在模型切换前已经拿到一组代理。
         in_flight = active.snapshot()
 
         active.publish(replacement, next_agents)
@@ -73,11 +76,12 @@ class ModelSettingsTests(unittest.TestCase):
 
     def test_validation_clients_have_network_timeout_and_limited_retries(self):
         def client(**options):
-            return options
+            return FakeClient(options)
+
         with patch.dict(sys.modules, {
             'langchain_openai': types.SimpleNamespace(ChatOpenAI=client),
             'langchain_community.chat_models': types.SimpleNamespace(ChatTongyi=client),
-        }), patch.object(factory, 'create_agent', side_effect=lambda **kwargs: kwargs):
+        }):
             openai = factory.create_model('deepseek', 'test-placeholder', 'M', 0.1, validation_timeout=8,
                                           base_url='https://api.deepseek.com', adapter='openai')
             native = factory.create_model('tongyi', 'test-placeholder', 'M', 0.1, max_tokens=10,
@@ -95,9 +99,9 @@ class ModelSettingsTests(unittest.TestCase):
         self.assertEqual(native['model_kwargs']['temperature'], 0.1)
         self.assertEqual(native['model_kwargs']['max_tokens'], 10)
         self.assertEqual(native['model_kwargs']['base_address'], 'https://dashscope.aliyuncs.com/api/v1')
-        self.assertEqual(len(custom), 3)
-        for agent in custom:
-            self.assertEqual(agent['model']['base_url'], 'https://example.com/v1')
-            self.assertEqual(agent['model']['model'], 'Custom-V2')
-            self.assertFalse(agent['model']['http_client'].follow_redirects)
-            self.assertFalse(agent['model']['http_async_client'].follow_redirects)
+        self.assertEqual(len(custom), 2)
+        for model in custom:
+            self.assertEqual(model['base_url'], 'https://example.com/v1')
+            self.assertEqual(model['model'], 'Custom-V2')
+            self.assertFalse(model['http_client'].follow_redirects)
+            self.assertFalse(model['http_async_client'].follow_redirects)

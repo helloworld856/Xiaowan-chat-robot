@@ -4,7 +4,8 @@ import {createRequire} from 'node:module';
 import {compileScript, parse} from 'vue/compiler-sfc';
 import ts from 'typescript';
 
-const vue = createRequire(import.meta.url)('vue');
+const nodeRequire = createRequire(import.meta.url);
+const vue = nodeRequire('vue');
 const {createRenderer, h, ref} = vue;
 export const {nextTick} = vue;
 globalThis.Document ??= class Document {};
@@ -16,9 +17,10 @@ export function compileModule(source, imports = {}) {
     });
     const exports = {};
     new Function('require', 'exports', outputText)(name => {
+        if (name in imports) return imports[name];
         if (name === 'vue') return vue;
-        assert.ok(name in imports, 'missing module ' + name);
-        return imports[name];
+        if (!name.startsWith('.') && !name.startsWith('/')) return nodeRequire(name);
+        assert.fail('missing module ' + name);
     }, exports);
     return exports;
 }

@@ -124,7 +124,7 @@ class AuthHTTPTests(unittest.TestCase):
         async def business():
             self.business_calls.append('called')
             return {'ok': True}
-        for path in ['/chat', '/history', '/settings', '/model', '/model/test', '/persona', '/version']:
+        for path in ['/chat/stream', '/conversations', '/settings', '/model', '/model/test', '/persona', '/version']:
             self.app.add_api_route(path, business, methods=['GET', 'POST'])
         async def homepage():
             return HTMLResponse('<h1>登录小晚</h1>')
@@ -142,9 +142,9 @@ class AuthHTTPTests(unittest.TestCase):
 
     def test_login_page_is_public_but_all_business_apis_are_protected(self):
         self.assertEqual(request(self.app, '/')[0], 200)
-        for path in ['/chat', '/history', '/settings', '/model', '/model/test', '/persona', '/version', '/openapi.json']:
+        for path in ['/chat/stream', '/conversations', '/settings', '/model', '/model/test', '/persona', '/version', '/openapi.json']:
             with self.subTest(path=path):
-                self.assertEqual(request(self.app, path, 'POST' if path in ['/chat', '/model/test'] else 'GET')[0], 401)
+                self.assertEqual(request(self.app, path, 'POST' if path in ['/chat/stream', '/model/test'] else 'GET')[0], 401)
         self.assertEqual(self.business_calls, [])
 
     def test_login_page_has_a_same_origin_content_policy_and_cannot_be_framed(self):
@@ -203,7 +203,7 @@ class AuthHTTPTests(unittest.TestCase):
         status, _, body = request(self.app, '/auth/session', cookie=cookie)
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {'user': None, 'limits': self.DEFAULT_LIMITS})
-        self.assertEqual(request(self.app, '/history', cookie=cookie)[0], 401)
+        self.assertEqual(request(self.app, '/conversations', cookie=cookie)[0], 401)
 
     def test_wrong_password_and_expired_session_are_rejected(self):
         status, headers, _ = request(self.app, '/auth/login', 'POST', {'username': 'admin', 'password': 'wrong'})
@@ -214,7 +214,7 @@ class AuthHTTPTests(unittest.TestCase):
         status, _, body = request(self.app, '/auth/session', cookie=cookie)
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body), {'user': None, 'limits': self.DEFAULT_LIMITS})
-        self.assertEqual(request(self.app, '/chat', 'POST', cookie=cookie)[0], 401)
+        self.assertEqual(request(self.app, '/chat/stream', 'POST', cookie=cookie)[0], 401)
 
     def test_relogin_rotates_token_and_https_cookie_is_secure(self):
         _, old_cookie = self.login()

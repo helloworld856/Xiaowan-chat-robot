@@ -35,6 +35,15 @@ html.theme4 {
 
     --setting-bg: #1e232d;
     --select-accent: #93b4ec;
+
+    --code-bg: #151a23;
+    --code-header-bg: #1c222e;
+    --code-border: #313a4b;
+    --code-fg: #e2e8f0;
+    --code-muted: #94a3b8;
+    --code-inline-bg: rgba(148, 163, 184, 0.18);
+    --code-inline-fg: #f1f5f9;
+    --tool-bg: rgba(21, 26, 35, 0.72);
 }
 
 /* --- 文本光标：浅色主题的光标滤镜着深灰色，深色背景下改用原生浅色光标 --- */
@@ -58,7 +67,6 @@ html.theme4 :is(.sidebar-btn, #menuBtn) {
     border: 1px solid var(--chat-border);
 }
 html.theme4 :is(.sidebar-btn, #menuBtn):hover { background: var(--menu-hover); }
-html.theme4 :is(.review-item:focus-visible, .review-selected) { outline-color: var(--input-focus); }
 
 /* --- 提示弹窗 --- */
 html.theme4 #alert-window-container { background-color: rgba(8, 10, 14, 0.6); }
@@ -127,7 +135,7 @@ html.theme4 :is(#profile-dialog button, .avatar-choice, .confirm-actions button,
     outline-color: #9aa3b2;
 }
 
-/* --- 引用条、时间分隔与气泡操作栏 --- */
+/* --- 引用条、时间分隔、气泡操作栏与 Agent 组件深色覆盖 --- */
 html.theme4 #chat-quote-bar { box-shadow: 0 2px 10px rgb(0 0 0 / 32%); }
 html.theme4 .bubble-quote { background: rgba(255, 255, 255, 0.1); }
 html.theme4 .bubble-actions { box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35); }
@@ -135,3 +143,64 @@ html.theme4 .sendbtn.is-stop {
     --btn-bg: #c2414b;
     --btn-hover: #d3505a;
 }
+html.theme4 .chat-empty-avatar { background: #2a303c; }
+html.theme4 .conv-action-danger:enabled:hover {
+    color: #ff9b9b;
+    background: rgba(248, 113, 113, 0.16);
+}
+html.theme4 .assistant-stream-error {
+    border-color: rgba(248, 113, 113, 0.38);
+    background: rgba(239, 68, 68, 0.14);
+    color: #fca5a5;
+}
+html.theme4 .md-code-copy[data-copied="true"] {
+    border-color: rgba(74, 222, 128, 0.45);
+    color: #4ade80;
+}
+html.theme4 .tool-status-badge.is-running {
+    color: #93c5fd;
+    background: rgba(96, 165, 250, 0.16);
+}
+html.theme4 .tool-status-badge.is-ok {
+    color: #4ade80;
+    background: rgba(74, 222, 128, 0.15);
+}
+html.theme4 .tool-status-badge.is-error {
+    color: #f87171;
+    background: rgba(248, 113, 113, 0.16);
+}
+
+/* Highlight.js 深色主题语法高亮 */
+html.theme4 .hljs-comment,
+html.theme4 .hljs-quote { color: #8b949e; }
+html.theme4 .hljs-keyword,
+html.theme4 .hljs-doctag,
+html.theme4 .hljs-template-tag,
+html.theme4 .hljs-variable.language_ { color: #ff7b72; }
+html.theme4 .hljs-title,
+html.theme4 .hljs-title.class_,
+html.theme4 .hljs-title.class_.inherited__,
+html.theme4 .hljs-title.function_ { color: #d2a8ff; }
+html.theme4 .hljs-attr,
+html.theme4 .hljs-attribute,
+html.theme4 .hljs-literal,
+html.theme4 .hljs-meta,
+html.theme4 .hljs-number,
+html.theme4 .hljs-operator,
+html.theme4 .hljs-variable,
+html.theme4 .hljs-selector-attr,
+html.theme4 .hljs-selector-class,
+html.theme4 .hljs-selector-id { color: #79c0ff; }
+html.theme4 .hljs-regexp,
+html.theme4 .hljs-string,
+html.theme4 .hljs-meta .hljs-string { color: #a5d6ff; }
+html.theme4 .hljs-built_in,
+html.theme4 .hljs-symbol,
+html.theme4 .hljs-type { color: #ffa657; }
+html.theme4 .hljs-name,
+html.theme4 .hljs-selector-tag,
+html.theme4 .hljs-selector-pseudo { color: #7ee787; }
+html.theme4 .hljs-section { color: #79c0ff; }
+html.theme4 .hljs-bullet { color: #ffa657; }
+html.theme4 .hljs-addition { color: #aff5b4; background: rgba(46, 160, 67, 0.2); }
+html.theme4 .hljs-deletion { color: #ffdcd7; background: rgba(248, 81, 73, 0.2); }

@@ -13,12 +13,11 @@ from app.accounts.paths import UserDataPaths
 from app.accounts.preferences import UserPreferencesStore
 from app.accounts.profile import ProfileStore
 from app.accounts.repository import SQLAccountStore
-from app.api import chat, history, model, persona, settings, system
+from app.api import chat, conversations, model, persona, settings, system
 from app.api.auth import router as auth_router
 from app.api.auth_middleware import AuthenticationMiddleware
 from app.api.profile import router as profile_router
 from app.chat.scheduler import ChatSessions
-from app.chat.workflow import create_graph
 from app.config.paths import SOFTWARE_NAME, VERSION
 from app.config.system_config import ChatConfig, SystemConfig, legacy_environment
 from app.database.schema import initialize_schema, reset_chat_history
@@ -161,11 +160,11 @@ def build_application(db, profile_store, legacy_root, *, chat_config: ChatConfig
         db.connection,
         personal_models=directories.models,
         admin_model=admin_model,
-        graph_factory=partial(create_graph, compression_tokens=chat_config.history_compression_tokens),
+        compression_tokens=chat_config.history_compression_tokens,
         max_running=chat_config.concurrency,
         max_waiting=chat_config.queue_size,
         wait_timeout=chat_config.queue_timeout,
     )
-    for module in (persona, system, settings, chat, model, history):
+    for module in (persona, system, settings, chat, model, conversations):
         application.include_router(module.router)
     return application

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, codex/backend-updates, codex/frontend-framework, feat/chat-experience]
+    branches: [main, codex/backend-updates, codex/frontend-framework, feat/chat-experience, feat/agent]
   pull_request:
 
 concurrency:

@@ -1,14 +1,15 @@
-# 小晚AI角色对话软件
+# 小晚智能 Agent 助手
 
-版本 `1.0.0`。小晚是支持多账号的 AI 聊天应用。前端使用 Vue 3、TypeScript 和 Vite，后端使用 FastAPI、LangGraph 和 MySQL，通过外部 API 调用 DeepSeek 或通义千问。每个账号拥有自己的对话，历史过长时自动压缩为摘要。
+版本 `1.0.0`。小晚是支持多账号的实用型智能 Agent 应用。前端使用 Vue 3、TypeScript 和 Vite，后端使用 FastAPI、LangChain / LangGraph 和 MySQL，通过外部 API 调用 DeepSeek、通义千问或兼容 OpenAI 接口的模型。每个账号拥有独立的多会话工作台，支持流式输出、ReAct 多步工具调用与可视化步骤卡片，单会话历史过长时自动将早期轮次压缩为上下文摘要。
 
 ## 主要功能
 
-- 根据用户意图和情绪生成角色化回复
-- 管理员和普通账号可分别配置自己的 DeepSeek 或通义模型
-- 保存对话、加载本次运行的历史并自动生成历史摘要
-- 支持默认白、三套彩色主题和晚风夜色深色主题，人设通过 `backend/app/persona/persona.json` 修改
-- 支持消息时间分隔条、单条复制、引用回复，以及发送中途停止并回填草稿
+- 基于 ReAct 循环执行多步工具调用与结果推理，实时通过 SSE 流式输出过程与结论
+- 助手回复支持 Markdown 富文本、表格、代码语法高亮与一键复制代码，工具调用参数与结果以可折叠卡片展示
+- 左侧多会话管理：支持新建对话、按标题筛选、切换会话、重命名、删除单个会话及一键清空全部会话
+- 管理员和普通账号可分别配置自己的 DeepSeek、通义或自定义兼容模型
+- 支持默认白、三套彩色主题和晚风夜色深色主题，助手身份与系统提示词通过 `backend/app/persona/persona.json` 修改
+- 支持消息时间分隔条、单条复制、引用追问，以及生成中途停止并回填草稿
 - 加载失败或超时会显示提示；对话保存失败时仍显示回复并告知未保存
 
 ## 项目结构
@@ -24,10 +25,10 @@
 │   │   ├── logger/                 # 系统日志与按账号隔离轮转日志
 │   │   ├── database/               # MySQL 连接池和表结构初始化
 │   │   ├── accounts/               # 账号、会话、个人目录、个人资料与偏好
-│   │   ├── persona/                # 角色人设配置与提示词模板
-│   │   ├── tools/                  # 聊天工具规格、实现与注册表
-│   │   ├── llm/                    # 厂商目录、模型配置、连接验证、分词器与 Agent 工厂
-│   │   ├── chat/                   # 聊天调度、LangGraph 工作流和历史摘要
+│   │   ├── persona/                # 助手身份与系统提示词配置
+│   │   ├── tools/                  # Agent 工具规格、实现与注册表
+│   │   ├── llm/                    # 厂商目录、模型配置、连接验证、分词器与模型工厂
+│   │   ├── chat/                   # 并发调度、ReAct 工具循环、流式输出与多会话摘要记忆
 │   │   ├── api/                    # HTTP 路由、认证中间件和静态资源缓存策略
 │   │   └── utils/                  # 安全文件检查、原子写入与 JSONC 解析工具
 │   ├── tests/                      # 后端测试
@@ -83,7 +84,7 @@ npm --prefix frontend run build
 
 管理员可以使用厂商默认地址，以及服务器在 `models.providers.<厂商>.admin_allowed_base_urls` 中批准的完整地址。修改批准列表后重启后端。已有管理员自定义地址也须先经批准，才能在启动时加载。管理员更换地址时须为目标地址填写 API Key。
 
-“测试连接”只验证连接，不保存或切换；“保存并切换”验证成功后保存配置，并更新聊天、分析、摘要三个代理。验证或保存失败时保留当前模型。
+“测试连接”只验证连接，不保存或切换；“保存并切换”验证成功后保存配置，并更新主 Agent 模型与历史摘要模型。验证或保存失败时保留当前模型。
 
 输入习惯支持多行输入与 Enter / Ctrl+Enter 发送；Shift+Enter 始终换行，中文输入法确认文字不会触发发送。每条消息最多 8000 个字符。
 
@@ -91,13 +92,11 @@ npm --prefix frontend run build
 
 在“设置 → 偏好”中修改主题、聊天字号或发送快捷键后，点击“保存偏好”使修改生效。主题支持默认白、海阔天空、夏日海岸、樱雨绵绵和晚风夜色（深色）。聊天字号有小、标准、大三档，对历史消息和新消息都生效。偏好保存到当前账号的 `backend/user_data/<账号目录名>/preferences.json`，刷新、换浏览器和重启后都能恢复。旧偏好文件缺少主题字段时使用默认白，缺少字号字段时使用标准字号。
 
-回复生成与显示沿用原有逻辑：自然分条，显示间隔按 `min(1000 + 100 × 当前回复长度, 5000)` 毫秒计算，最后一条回复后不等待。
+`POST /chat/stream` 使用 Server-Sent Events（SSE）按序推送 `start`、`token`、`tool_start`、`tool_end` 与 `done`（或 `cancelled` / `error`）事件。新建会话时请求 `conversation_id: null`，首轮成功完成时自动创建会话并生成标题；中途点击停止调用 `POST /chat/cancel` 中止推理且不写入数据库。
 
-侧边栏中的聊天回顾搜索当前页面已显示的对话，并支持点击定位原消息；不另外保存聊天记录，沿用原有启动清理和摘要压缩规则。
+会话管理接口包括 `GET /conversations`（按更新时间降序返回最近 200 条会话）、`GET /conversations/{id}`（读取会话详情与完整轮次，包含文本块与工具调用卡片）、`PATCH /conversations/{id}`（重命名会话标题，1–100 字符）、`DELETE /conversations/{id}`（删除单条会话）和 `DELETE /conversations`（清空当前账号全部会话）。
 
-`POST /history` 的 `num` 接受 `-10000` 到 `10000` 的整数或 `null`。`front: true` 的基础顺序是最早到最新，`front: false` 则相反。正数按基础顺序读取，负数反向读取 `abs(num)` 条。例如 `{"num": -3, "front": true}` 从最新一轮开始读取三条。`0` 或 `null` 取最新的至多 10000 条，再按 `front` 指定的顺序返回。响应中的 `num` 原样回显请求参数，实际返回条数以 `history_messages` 数组长度为准。
-
-聊天时模型最多使用每账号最近 256 轮原文和更早的摘要。超过 `chat.history_compression_tokens` 或仍有更早原文时，系统从数据库按轮次读取最早的记录，每次最多压缩 32 轮。摘要与对应原文的删除在同一事务内提交。
+推理时每个会话最多向模型传入最近 256 轮未压缩对话原文与更早轮次的累计摘要。超过 `chat.history_compression_tokens` 或存在更早未压缩轮次时，系统按序每次最多将 32 轮早期对话合并进 `conversations.abstract` 并推进摘要游标，同时保留 `conversation_turns` 中的完整历史供界面查阅。
 
 检查命令为 `python -m unittest discover -s backend/tests -v`、`npm --prefix frontend test`、`npm --prefix frontend run typecheck` 和 `npm --prefix frontend run build`。CI 使用独立的 MySQL 8.4 容器运行数据库集成测试。本地运行数据库用例时，将 `XIAOWAN_TEST_MYSQL_PORT` 和 `XIAOWAN_TEST_MYSQL_PASSWORD` 指向 `127.0.0.1` 上的独立测试实例及其 `root` 密码。未配置端口时本地跳过这组用例。
 

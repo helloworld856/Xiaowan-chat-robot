@@ -14,9 +14,12 @@
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {
+    "highlight.js": "^11.12.0",
+    "markdown-it": "^15.0.3",
     "vue": "^3.5.46"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@vitejs/plugin-vue": "^6.0.11",
     "typescript": "^6.0.3",
     "vite": "^8.3.8",

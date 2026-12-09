@@ -1,5 +1,8 @@
-import type {ModelInfo, ChatResponse, InputLimits} from './global_config.ts';
+import type {
+    ChatStreamEvent, Conversation, InputLimits, ModelInfo, PersonaInfo, Turn
+} from './global_config.ts';
 import type {Preferences} from './preferences.ts';
+import {readSSEStream} from './sse.ts';
 
 const base_url = window.location.origin;
 let requestGeneration = 0;
@@ -9,8 +12,11 @@ let currentUser: AuthUser | undefined;
 export class AuthRequiredError extends Error {}
 export class CancelledRequestError extends Error {}
 export class UserCancelledChatError extends Error {}
+export class HttpStatusError extends Error {
+    constructor(message: string, readonly status: number) { super(message); }
+}
 export class ChatNotStartedError extends Error {
-    constructor(message: string, readonly retryable = true) { super(message); }
+    constructor(message: string, readonly retryable = true, readonly status?: number) { super(message); }
 }
 export function getRequestGeneration() { return requestGeneration; }
 // 账号切换时取消旧请求，并用请求代数拦住迟到的响应。
@@ -21,15 +27,17 @@ export function invalidateRequests(user?: AuthUser) {
     currentUser = user;
 }
 
-export interface CancellableChatOptions {
-    turnId?: string;
+export interface ChatStreamOptions {
+    turnId: string;
     signal?: AbortSignal;
+    onEvent: (event: ChatStreamEvent) => void;
 }
 
-async function requestJSON<T>(path: string, options: RequestInit, fallback: string,
-                              mode: 'session' | 'public' | 'logout' | 'session-mutation' = 'session',
-                              userSignal?: AbortSignal): Promise<T> {
-    const generation = requestGeneration;
+type RequestMode = 'session' | 'public' | 'logout' | 'session-mutation';
+const chatNotStartedStatuses = new Set([403, 404, 409, 422, 429, 503]);
+const terminalChatEvents = new Set(['done', 'error', 'cancelled']);
+
+function buildFetchInit(options: RequestInit, mode: RequestMode, userSignal?: AbortSignal): RequestInit {
     // 写会话 Cookie 的请求需要正常结束，界面失效时只取消普通请求。
     const sessionBound = mode === 'session';
     const user = mode !== 'public' ? currentUser : undefined;
@@ -37,24 +45,29 @@ async function requestJSON<T>(path: string, options: RequestInit, fallback: stri
     if (options.signal) signals.push(options.signal);
     if (userSignal) signals.push(userSignal);
     if (sessionBound) signals.push(sessionRequests.signal);
-    let response: Response;
-    try {
-        response = await fetch(`${base_url}${path}`, {
-            ...options, credentials: 'same-origin',
-            ...(signals.length ? {signal: signals.length === 1 ? signals[0] : AbortSignal.any(signals)} : {}),
-            headers: {
-                'Content-Type': 'application/json',
-                // 账号头用于发现旧标签页，真正的登录身份由 Cookie 决定。
-                ...(user ? {'X-Xiaowan-User': String(user.id)} : {}),
-                ...options.headers
-            }
-        });
-    } catch (error) {
-        if (sessionBound && generation !== requestGeneration) throw new CancelledRequestError();
-        if (userSignal?.aborted) throw new UserCancelledChatError();
-        throw error;
-    }
-    const body = await response.json().catch(() => null);
+    return {
+        ...options,
+        credentials: 'same-origin',
+        ...(signals.length ? {signal: signals.length === 1 ? signals[0] : AbortSignal.any(signals)} : {}),
+        headers: {
+            'Content-Type': 'application/json',
+            // 账号头用于发现旧标签页，真正的登录身份由 Cookie 决定。
+            ...(user ? {'X-Xiaowan-User': String(user.id)} : {}),
+            ...options.headers,
+        },
+    };
+}
+
+function throwClassifiedFailure(
+    path: string,
+    response: Response,
+    body: any,
+    mode: RequestMode,
+    generation: number,
+    fallback: string,
+    userSignal?: AbortSignal,
+): never {
+    const sessionBound = mode === 'session';
     if (sessionBound && generation !== requestGeneration) throw new CancelledRequestError();
     if (userSignal?.aborted || response.status === 499 || body?.detail?.code === 'CHAT_CANCELLED') {
         throw new UserCancelledChatError();
@@ -66,25 +79,116 @@ async function requestJSON<T>(path: string, options: RequestInit, fallback: stri
         throw new AuthRequiredError(typeof body?.detail === 'string' ? body.detail : '请先登录');
     }
     // 后端明确表示未开始处理时，才给原消息加上失败标记。
-    if (path === '/chat' && (response.status === 403 || response.status === 422 || response.status === 429 || response.status === 503) &&
+    if (path === '/chat/stream' && chatNotStartedStatuses.has(response.status) &&
         body?.detail?.code === 'CHAT_NOT_STARTED') {
-        const retryable = response.status !== 422;
-        const message = response.status === 403 ? '请先在设置中配置个人模型和 API Key' :
-            retryable ? '消息尚未发送，请重试' : '消息尚未发送，请修改后重新发送';
-        throw new ChatNotStartedError(typeof body.detail.message === 'string' ? body.detail.message : message, retryable);
+        const retryable = response.status !== 422 && response.status !== 404;
+        const message = response.status === 403
+            ? '请先在设置中配置个人模型和 API Key'
+            : response.status === 404
+                ? '会话不存在或已删除'
+                : retryable ? '消息尚未发送，请重试' : '消息尚未发送，请修改后重新发送';
+        throw new ChatNotStartedError(
+            typeof body.detail.message === 'string' ? body.detail.message : message,
+            retryable,
+            response.status,
+        );
     }
-    if (!response.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : fallback);
+    throw new HttpStatusError(typeof body?.detail === 'string' ? body.detail : fallback, response.status);
+}
+
+function normalizeTransportError(error: unknown): unknown {
+    if (error && typeof error === 'object' && (error as {name?: string}).name === 'TimeoutError') {
+        return new Error('请求超时，请稍后重试');
+    }
+    return error;
+}
+
+async function requestJSON<T>(
+    path: string,
+    options: RequestInit,
+    fallback: string,
+    mode: RequestMode = 'session',
+    userSignal?: AbortSignal,
+): Promise<T> {
+    const generation = requestGeneration;
+    const sessionBound = mode === 'session';
+    let response: Response;
+    try {
+        response = await fetch(`${base_url}${path}`, buildFetchInit(options, mode, userSignal));
+    } catch (error) {
+        if (sessionBound && generation !== requestGeneration) throw new CancelledRequestError();
+        if (userSignal?.aborted) throw new UserCancelledChatError();
+        throw normalizeTransportError(error);
+    }
+    const body = await response.json().catch(() => null);
+    if (sessionBound && generation !== requestGeneration) throw new CancelledRequestError();
+    if (userSignal?.aborted || response.status === 499 || body?.detail?.code === 'CHAT_CANCELLED') {
+        throw new UserCancelledChatError();
+    }
+    if (!response.ok) {
+        throwClassifiedFailure(path, response, body, mode, generation, fallback, userSignal);
+    }
     if (body === null) throw new Error(fallback);
     return body as T;
 }
 
-export function chatAPI(userInput: string, options?: CancellableChatOptions): Promise<ChatResponse> {
-    const payload = options?.turnId
-        ? {user_input: userInput, turn_id: options.turnId}
-        : {user_input: userInput};
-    return requestJSON('/chat', {
-        method: 'POST', signal: AbortSignal.timeout(180000), body: JSON.stringify(payload)
-    }, '聊天请求失败', 'session', options?.signal);
+export async function chatStreamAPI(
+    userInput: string,
+    conversationId: number | null,
+    options: ChatStreamOptions,
+): Promise<void> {
+    const path = '/chat/stream';
+    const generation = requestGeneration;
+    const payload = {
+        user_input: userInput,
+        conversation_id: conversationId,
+        turn_id: options.turnId,
+    };
+    let response: Response;
+    try {
+        response = await fetch(`${base_url}${path}`, buildFetchInit({
+            method: 'POST',
+            signal: AbortSignal.timeout(180000),
+            headers: {Accept: 'text/event-stream, application/json'},
+            body: JSON.stringify(payload),
+        }, 'session', options.signal));
+    } catch (error) {
+        if (generation !== requestGeneration) throw new CancelledRequestError();
+        if (options.signal?.aborted) throw new UserCancelledChatError();
+        throw normalizeTransportError(error);
+    }
+
+    if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throwClassifiedFailure(path, response, body, 'session', generation, '聊天请求失败', options.signal);
+    }
+    if (generation !== requestGeneration) throw new CancelledRequestError();
+    if (options.signal?.aborted) throw new UserCancelledChatError();
+    if (!response.body) throw new Error('聊天响应流不可用');
+
+    let terminated = false;
+    try {
+        await readSSEStream(response.body, frame => {
+            if (generation !== requestGeneration) throw new CancelledRequestError();
+            if (options.signal?.aborted) throw new UserCancelledChatError();
+            let parsed: unknown;
+            try {
+                parsed = JSON.parse(frame.data);
+            } catch {
+                throw new Error('聊天响应流数据格式无效');
+            }
+            if (terminalChatEvents.has(frame.event)) terminated = true;
+            options.onEvent({event: frame.event, data: parsed} as ChatStreamEvent);
+        });
+    } catch (error) {
+        if (generation !== requestGeneration) throw new CancelledRequestError();
+        if (options.signal?.aborted) throw new UserCancelledChatError();
+        throw normalizeTransportError(error);
+    }
+
+    if (generation !== requestGeneration) throw new CancelledRequestError();
+    if (options.signal?.aborted) throw new UserCancelledChatError();
+    if (!terminated) throw new Error('聊天连接已中断，请稍后重试');
 }
 
 export function cancelChatAPI(turnId?: string) {
@@ -94,14 +198,32 @@ export function cancelChatAPI(turnId?: string) {
     }, '取消请求失败');
 }
 
-export function historyAPI(num: number, front = true) {
-    return requestJSON<{history_messages: import('./global_config.ts').ConversationItem[]}>('/history', {
-        method: 'POST', signal: AbortSignal.timeout(15000), body: JSON.stringify({num, front})
-    }, '历史对话加载失败');
+export function listConversationsAPI() {
+    return requestJSON<{conversations: Conversation[]}>('/conversations', {
+        method: 'GET', signal: AbortSignal.timeout(15000),
+    }, '会话列表加载失败');
+}
+
+export function getConversationAPI(conversationId: number) {
+    return requestJSON<{conversation: Conversation; turns: Turn[]}>(`/conversations/${conversationId}`, {
+        method: 'GET', signal: AbortSignal.timeout(15000),
+    }, '会话详情加载失败');
+}
+
+export function renameConversationAPI(conversationId: number, title: string) {
+    return requestJSON<{conversation: Conversation}>(`/conversations/${conversationId}`, {
+        method: 'PATCH', signal: AbortSignal.timeout(15000), body: JSON.stringify({title}),
+    }, '重命名会话失败');
+}
+
+export function deleteConversationAPI(conversationId: number) {
+    return requestJSON<{ok: boolean}>(`/conversations/${conversationId}`, {
+        method: 'DELETE', signal: AbortSignal.timeout(15000),
+    }, '删除会话失败');
 }
 
 export function clearHistoryAPI() {
-    return requestJSON<{ok: boolean}>('/history', {method: 'DELETE'}, '清空聊天记录失败，请稍后重试');
+    return requestJSON<{ok: boolean}>('/conversations', {method: 'DELETE'}, '清空聊天记录失败，请稍后重试');
 }
 
 export function deleteAccountAPI(current_password: string) {
@@ -111,7 +233,7 @@ export function deleteAccountAPI(current_password: string) {
 }
 
 export function personaAPI() {
-    return requestJSON<import('./global_config.ts').PersonaInfo>('/persona', {
+    return requestJSON<PersonaInfo>('/persona', {
         method: 'GET', signal: AbortSignal.timeout(15000)
     }, '角色信息加载失败');
 }

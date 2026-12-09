@@ -1,314 +1,365 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import ts from 'typescript';
-import {runInNewContext} from 'node:vm';
 import {compileModule, mountComponent, nextTick} from './vue-harness.mjs';
 
 const chatFormat = compileModule(fs.readFileSync(new URL('../src/ts/chat_format.ts', import.meta.url), 'utf8'));
-const sourcePath = new URL('../src/composables/useChat.ts', import.meta.url);
-const compiled = fs.existsSync(sourcePath) && ts.transpileModule(fs.readFileSync(sourcePath, 'utf8'), {
-    compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}
-}).outputText;
+const markdown = compileModule(fs.readFileSync(new URL('../src/ts/markdown.ts', import.meta.url), 'utf8'));
+const useChatSource = fs.readFileSync(new URL('../src/composables/useChat.ts', import.meta.url), 'utf8');
+const flushAsync = () => new Promise(setImmediate);
 
+class AuthRequiredError extends Error {}
+class CancelledRequestError extends Error {}
+class UserCancelledChatError extends Error {}
 class ChatNotStartedError extends Error {
-    constructor(message, retryable = true) {
+    constructor(message, retryable = true, status = undefined) {
         super(message);
         this.retryable = retryable;
+        this.status = status;
     }
 }
 
-const saved = (round, user = '原文', assistant = ['回复']) => ({conversation_round: round, user, assistant});
-const flushAsync = () => new Promise(setImmediate);
-
-async function harness({chatAPI, historyAPI, maxMessageChars = 8000} = {}) {
-    assert.ok(compiled, 'the Vue chat state module is missing');
-    const vue = await import('vue');
-    const alerts = [];
-    const timings = [];
-    const locks = [];
-    const delays = [];
-    let resolveDelay;
+function createChatHarness({
+    chatStreamAPI = async () => {},
+    cancelChatAPI = async () => ({ok: true, cancelled: true}),
+    listConversationsAPI = async () => ({conversations: []}),
+    getConversationAPI = async id => ({
+        conversation: {id, title: `会话 ${id}`, created_at: 1000, updated_at: 2000},
+        turns: [],
+    }),
+    renameConversationAPI = async (id, title) => ({
+        conversation: {id, title, created_at: 1000, updated_at: 2000},
+    }),
+    deleteConversationAPI = async () => ({ok: true}),
+    confirmAction = async () => '',
+    maxMessageChars = 8000,
+} = {}) {
     let generation = 0;
-    const exports = {};
-    runInNewContext(compiled, {
-        exports,
-        require(name) {
-            if (name === 'vue') return vue;
-            if (name === '../ts/api.ts') return {
-                chatAPI, historyAPI, ChatNotStartedError,
-                AuthRequiredError: class extends Error {}, CancelledRequestError: class extends Error {},
-                getRequestGeneration: () => generation
-            };
-            if (name === '../ts/global_config.ts') return {inputLimits: {max_message_chars: maxMessageChars}};
-            throw new Error('Unexpected dependency: ' + name);
+    const alerts = [];
+    const locks = [];
+    const mod = compileModule(useChatSource, {
+        '../ts/api.ts': {
+            AuthRequiredError,
+            CancelledRequestError,
+            UserCancelledChatError,
+            ChatNotStartedError,
+            getRequestGeneration: () => generation,
+            chatStreamAPI,
+            cancelChatAPI,
+            listConversationsAPI,
+            getConversationAPI,
+            renameConversationAPI,
+            deleteConversationAPI,
         },
-        performance: {now: () => 1, clearMeasures() {}, measure: name => timings.push(name)},
-        setTimeout(callback, delay) { resolveDelay = callback; delays.push(delay); return 1; },
-        clearTimeout() { resolveDelay = undefined; }
+        '../ts/global_config.ts': {inputLimits: {max_message_chars: maxMessageChars}},
     });
-    const state = exports.useChat({
+
+    const state = mod.useChat({
         canSend: () => true,
-        showAlert: message => alerts.push(message),
-        onBusyChange: busy => locks.push(busy),
-        scrollAfterRender() {}
+        showAlert: msg => alerts.push(msg),
+        confirmAction,
+        onBusyChange: val => locks.push(val),
+        scrollAfterRender() {},
     });
-    state.draft.value = '原文';
-    return {...state, alerts, timings, locks, delays,
-        nextReply: async () => { resolveDelay?.(); await flushAsync(); },
-        nextAccount: () => { generation++; state.reset(); }
+    return {
+        ...state,
+        mod,
+        alerts,
+        locks,
+        nextAccount() {
+            generation++;
+            state.reset();
+        },
     };
 }
 
-// Copy data out of the VM so strict assertions compare objects from the same realm.
-const snapshot = value => JSON.parse(JSON.stringify(value));
+test('streaming events interleave text and tool parts, clear typing on first part, and promote new conversation', async () => {
+    let streamControls;
+    const app = createChatHarness({
+        chatStreamAPI: (_text, convId, options) => new Promise(resolve => {
+            assert.equal(convId, null);
+            streamControls = {options, resolve};
+        }),
+    });
 
-test('a fast first reply waits 700 ms after sending without showing a typing bubble', async () => {
-    const app = await harness({async chatAPI() {
-        return {response: ['回复'], conversation_round: 1, saved: true};
-    }});
-    const sending = app.sendMessage();
+    app.draft.value = '查杭州天气并给建议';
+    const pending = app.sendMessage();
     await flushAsync();
-    const [turn] = app.entries.value;
-    assert.equal(turn.user, '原文');
-    assert.deepEqual(snapshot(turn.replies), []);
-    assert.equal(app.isTyping.value, false);
     assert.equal(app.busy.value, true);
-    assert.deepEqual(app.delays, [700]);
-    await app.nextReply();
-    await sending;
-    assert.deepEqual(snapshot(turn.replies), ['回复']);
-    assert.equal(app.isTyping.value, false);
-});
-
-test('a slow first reply shows typing after 700 ms and needs no additional delay', async () => {
-    let resolveSend;
-    const app = await harness({chatAPI: () => new Promise(resolve => { resolveSend = resolve; })});
-    const sending = app.sendMessage();
-    assert.equal(app.isTyping.value, false);
-    await app.nextReply();
     assert.equal(app.isTyping.value, true);
-    resolveSend({response: ['回复'], conversation_round: 1, saved: true});
-    await sending;
-    assert.deepEqual(snapshot(app.entries.value[0].replies), ['回复']);
-    assert.deepEqual(app.delays, [700]);
-    assert.equal(app.isTyping.value, false);
-});
+    assert.equal(app.turns.value.length, 1);
 
-test('changing account cancels the first reply delay before a bubble appears', async () => {
-    const app = await harness({async chatAPI() {
-        return {response: ['旧账号回复'], conversation_round: 1, saved: true};
-    }});
-    const sending = app.sendMessage();
-    await flushAsync();
-    const [turn] = app.entries.value;
-    app.nextAccount();
-    await sending;
-    assert.deepEqual(snapshot(turn.replies), []);
-    assert.equal(app.entries.value.length, 0);
+    streamControls.options.onEvent({event: 'start', data: {conversation_id: null, turn_id: streamControls.options.turnId}});
+    assert.equal(app.isTyping.value, true);
+
+    streamControls.options.onEvent({event: 'token', data: {text: '正在查询天气…\n'}});
     assert.equal(app.isTyping.value, false);
+    assert.deepEqual(app.turns.value[0].parts, [{type: 'text', text: '正在查询天气…\n'}]);
+
+    streamControls.options.onEvent({
+        event: 'tool_start',
+        data: {id: 'call_1', name: 'get_weather', args: {city: '杭州'}},
+    });
+    assert.equal(app.turns.value[0].parts[1].status, 'running');
+
+    streamControls.options.onEvent({
+        event: 'tool_end',
+        data: {id: 'call_1', name: 'get_weather', status: 'ok', output: '晴 22°C'},
+    });
+    assert.equal(app.turns.value[0].parts[1].status, 'ok');
+    assert.equal(app.turns.value[0].parts[1].output, '晴 22°C');
+
+    streamControls.options.onEvent({event: 'token', data: {text: '建议穿薄外套。'}});
+    assert.equal(app.turns.value[0].answer, '正在查询天气…\n建议穿薄外套。');
+
+    const authoritativeParts = [
+        {type: 'text', text: '正在查询天气…\n'},
+        {type: 'tool', id: 'call_1', name: 'get_weather', args: {city: '杭州'}, status: 'ok', output: '晴 22°C'},
+        {type: 'text', text: '建议穿薄外套。'},
+    ];
+    streamControls.options.onEvent({
+        event: 'done',
+        data: {
+            saved: true,
+            conversation: {id: 42, title: '查杭州天气并给建议', created_at: 1000, updated_at: 2000},
+            turn: {
+                turn_index: 0,
+                user: '查杭州天气并给建议',
+                answer: '正在查询天气…\n建议穿薄外套。',
+                parts: authoritativeParts,
+                created_at: 2000,
+            },
+        },
+    });
+    streamControls.resolve();
+    await pending;
+
     assert.equal(app.busy.value, false);
+    assert.equal(app.currentConversationId.value, 42);
+    assert.equal(app.conversations.value[0].id, 42);
+    assert.equal(app.turns.value[0].turnIndex, 0);
+    assert.deepEqual(app.turns.value[0].parts, authoritativeParts);
+    assert.deepEqual(app.alerts, []);
 });
 
 test('the chat limit counts Unicode characters and preserves an oversized draft', async () => {
     const sent = [];
-    const app = await harness({maxMessageChars: 3, async chatAPI(text) {
-        sent.push(text);
-        return {response: ['回复'], conversation_round: 1, saved: true};
-    }});
+    const app = createChatHarness({
+        maxMessageChars: 3,
+        async chatStreamAPI(text, _cid, options) {
+            sent.push(text);
+            options.onEvent({
+                event: 'done',
+                data: {
+                    saved: true,
+                    conversation: {id: 1, title: text, created_at: 1, updated_at: 1},
+                    turn: {turn_index: 0, user: text, answer: 'ok', parts: [{type: 'text', text: 'ok'}], created_at: 1},
+                },
+            });
+        },
+    });
     const valid = '🙂🙂🙂';
     app.draft.value = valid + '好';
     await app.sendMessage();
     assert.deepEqual(sent, []);
     assert.equal(app.draft.value, valid + '好');
     assert.match(app.alerts[0], /3/);
+
     app.draft.value = valid;
-    const sending = app.sendMessage();
-    await app.nextReply();
-    await sending;
+    await app.sendMessage();
     assert.deepEqual(sent, [valid]);
 });
 
-test('a retryable rejection resends the original, retains its key, and keeps the new draft', async () => {
-    const message = '请先在设置中配置个人模型和 API Key';
+test('retryable ChatNotStartedError resends on activateFailure, while permanent rejection never resends', async () => {
     const sent = [];
-    const app = await harness({
-        async chatAPI(text) {
+    const missingKeyMsg = '请先在设置中配置个人模型和 API Key';
+    const app = createChatHarness({
+        async chatStreamAPI(text, _cid, options) {
             sent.push(text);
-            if (sent.length === 1) throw new ChatNotStartedError(message);
-            return {response: ['个人模型回复'], conversation_round: 1, saved: true};
+            if (sent.length === 1) throw new ChatNotStartedError(missingKeyMsg, true);
+            if (sent.length === 2) {
+                options.onEvent({
+                    event: 'done',
+                    data: {
+                        saved: true,
+                        conversation: {id: 9, title: text, created_at: 10, updated_at: 10},
+                        turn: {
+                            turn_index: 0,
+                            user: text,
+                            answer: '配置成功回复',
+                            parts: [{type: 'text', text: '配置成功回复'}],
+                            created_at: 10,
+                        },
+                    },
+                });
+                return;
+            }
+            throw new ChatNotStartedError('会话不存在或已删除', false);
         },
-        async historyAPI() { assert.fail('definite rejection does not need history'); }
     });
-    const sending = app.sendMessage();
-    assert.equal(app.isTyping.value, false);
-    app.draft.value = '新草稿';
-    await sending;
-    const [turn] = app.entries.value;
-    assert.equal(turn.failure.message, message);
-    assert.equal(turn.failure.retryable, true);
-    assert.deepEqual(app.alerts, [message]);
-    assert.equal(app.isTyping.value, false);
-    const retrying = app.activateFailure(turn);
-    await app.nextReply();
-    await retrying;
-    assert.deepEqual(sent, ['原文', '原文']);
-    assert.equal(app.entries.value.length, 1);
-    assert.equal(app.entries.value[0].id, turn.id);
-    assert.equal(turn.round, 1);
-    assert.equal(turn.failure, undefined);
-    assert.equal(app.draft.value, '新草稿');
-    assert.deepEqual(snapshot(turn.replies), ['个人模型回复']);
-    assert.deepEqual(app.timings, ['xiaowan.chat.first-reply']);
-    assert.deepEqual(app.locks, [true, false, true, false]);
-});
 
-test('a permanent rejection shows its reason when activated and never resends', async () => {
-    let calls = 0;
-    const app = await harness({async chatAPI() {
-        calls++;
-        throw new ChatNotStartedError('消息过长', false);
-    }});
+    app.draft.value = '首条消息';
     await app.sendMessage();
-    await app.activateFailure(app.entries.value[0]);
-    assert.equal(calls, 1);
-    assert.deepEqual(app.alerts, ['消息过长', '消息过长']);
-});
+    const firstTurn = app.turns.value[0];
+    assert.equal(firstTurn.failure.retryable, true);
+    assert.deepEqual(app.alerts, [missingKeyMsg]);
 
-test('an uncertain send refreshes history and retains the original only in a notice', async () => {
-    let calls = 0;
-    const item = saved(1, '原文', ['已保存的回复']);
-    const app = await harness({
-        async chatAPI() { calls++; throw new Error('transport closed'); },
-        async historyAPI() { return {history_messages: [item]}; }
-    });
+    app.draft.value = '保留的新草稿';
+    await app.activateFailure(firstTurn);
+    assert.equal(firstTurn.failure, undefined);
+    assert.equal(firstTurn.answer, '配置成功回复');
+    assert.equal(app.draft.value, '保留的新草稿');
+    assert.deepEqual(sent, ['首条消息', '首条消息']);
+
+    // 不可重试错误点击仅提示原因，不重新请求
     await app.sendMessage();
-    const [turn, notice] = app.entries.value;
-    assert.equal(calls, 1);
-    assert.equal(turn.round, item.conversation_round);
-    assert.deepEqual(snapshot(turn.replies), item.assistant);
-    assert.equal(notice.kind, 'notice');
-    assert.equal(notice.user, '原文');
-    assert.match(notice.message, /已刷新聊天记录/);
-    assert.deepEqual(app.alerts, [notice.message]);
-    assert.equal(notice.failure, undefined);
+    const permanentTurn = app.turns.value[1];
+    assert.equal(permanentTurn.failure.retryable, false);
+    await app.activateFailure(permanentTurn);
+    assert.equal(sent.length, 3);
+    assert.equal(app.alerts.at(-1), '会话不存在或已删除');
 });
 
-test('reply delay is recalculated for each bubble and never waits after the last', async () => {
-    const replies = ['hello', 'a'.repeat(20), 'b'.repeat(100), 'last'];
-    const app = await harness({
-        async chatAPI() { return {response: replies, conversation_round: null, saved: false}; }
+test('stream error event marks running tools failed, and unsaved done alerts user', async () => {
+    let round = 0;
+    const app = createChatHarness({
+        async chatStreamAPI(text, _cid, options) {
+            round++;
+            if (round === 1) {
+                options.onEvent({event: 'tool_start', data: {id: 't1', name: 'get_weather', args: {city: '北京'}}});
+                options.onEvent({event: 'error', data: {message: '上游模型连接中断'}});
+                return;
+            }
+            options.onEvent({
+                event: 'done',
+                data: {
+                    saved: false,
+                    conversation: null,
+                    turn: {turn_index: 0, user: text, answer: '临时回复', parts: [{type: 'text', text: '临时回复'}], created_at: 5},
+                },
+            });
+        },
     });
-    const sending = app.sendMessage();
-    await app.nextReply();
-    const [turn] = app.entries.value;
-    assert.deepEqual(snapshot(turn.replies), ['hello']);
-    assert.deepEqual(app.timings, ['xiaowan.chat.first-reply']);
-    assert.equal(app.isTyping.value, false);
-    await app.nextReply();
-    await app.nextReply();
-    await app.nextReply();
-    await sending;
-    assert.deepEqual(app.delays, [700, 1500, 3000, 5000]);
-    assert.deepEqual(snapshot(turn.replies), replies);
-    assert.equal(turn.round, null);
-    assert.match(app.alerts[0], /未保存/);
-});
 
-test('changing account cancels delayed replies, clears the draft, and unlocks the chat', async () => {
-    const app = await harness({
-        async chatAPI() { return {response: ['first', 'second', 'third'], conversation_round: 0, saved: true}; }
-    });
-    const sending = app.sendMessage();
-    await app.nextReply();
-    const [turn] = app.entries.value;
-    assert.deepEqual(snapshot(turn.replies), ['first']);
-    app.draft.value = '新草稿';
-    app.nextAccount();
-    await sending;
-    assert.deepEqual(snapshot(turn.replies), ['first']);
-    assert.equal(app.entries.value.length, 0);
-    assert.equal(app.draft.value, '');
-    assert.equal(app.busy.value, false);
-});
-
-test('history merges missing rounds in order and keeps unsent bubbles and stable keys', async () => {
-    let history = [saved(0), saved(2)];
-    const app = await harness({
-        async chatAPI() { throw new ChatNotStartedError('发送失败'); },
-        async historyAPI() { return {history_messages: history}; }
-    });
-    await app.loadHistory();
+    app.draft.value = '第一问';
     await app.sendMessage();
-    const keys = [...app.entries.value.map(turn => turn.id)];
-    history = [saved(0), saved(1), saved(2)];
-    await app.loadHistory();
-    assert.deepEqual([...app.entries.value.map(turn => turn.round)], [0, 1, 2, null]);
-    assert.deepEqual([...app.entries.value.filter(turn => turn.round !== 1).map(turn => turn.id)], keys);
+    assert.equal(app.turns.value[0].streamError, '上游模型连接中断');
+    assert.equal(app.turns.value[0].parts[0].status, 'error');
+    assert.equal(app.alerts[0], '上游模型连接中断');
+
+    app.draft.value = '第二问';
+    await app.sendMessage();
+    assert.equal(app.turns.value[1].answer, '临时回复');
+    assert.match(app.alerts[1], /未保存/);
 });
 
-test('a history refresh and a successful send with the same round converge on the optimistic key', async () => {
-    let resolveSend;
-    let history = [saved(0), saved(1)];
-    const app = await harness({
-        chatAPI: () => new Promise(resolve => { resolveSend = resolve; }),
-        async historyAPI() { return {history_messages: history}; }
+test('conversation list supports loading, switching, renaming, deleting current conversation, and clearing', async () => {
+    const deletedIds = [];
+    const app = createChatHarness({
+        async listConversationsAPI() {
+            return {
+                conversations: [
+                    {id: 1, title: '旧会话', created_at: 100, updated_at: 100},
+                    {id: 2, title: '较新会话', created_at: 200, updated_at: 300},
+                ],
+            };
+        },
+        async getConversationAPI(id) {
+            return {
+                conversation: {id, title: id === 2 ? '较新会话' : '旧会话', created_at: 200, updated_at: 300},
+                turns: [{
+                    turn_index: 0,
+                    user: '历史问题',
+                    answer: '历史回答',
+                    parts: [{type: 'text', text: '历史回答'}],
+                    created_at: 250,
+                }],
+            };
+        },
+        async renameConversationAPI(id, title) {
+            return {conversation: {id, title, created_at: 200, updated_at: 300}};
+        },
+        async deleteConversationAPI(id) {
+            deletedIds.push(id);
+            return {ok: true};
+        },
     });
-    await app.loadHistory();
-    app.draft.value = '另一个本地消息';
-    const sending = app.sendMessage();
-    const optimisticKey = app.entries.value.at(-1).id;
-    // Simulate a second history request returning the just-saved round before the send response.
-    history = [...history, saved(2, '另一个本地消息', ['另外的回复']), saved(3)];
-    await app.loadHistory();
-    resolveSend({response: ['另外的回复'], conversation_round: 2, saved: true});
-    await app.nextReply();
-    await sending;
-    const turns = app.entries.value;
-    assert.deepEqual([...turns.map(turn => turn.round)], [0, 1, 2, 3]);
-    assert.equal(turns[2].id, optimisticKey);
-});
 
-test('a send confirmation stays in round order when older history arrives during the send', async () => {
-    let resolveSend;
-    let history = [saved(0)];
-    const app = await harness({
-        chatAPI: () => new Promise(resolve => { resolveSend = resolve; }),
-        async historyAPI() { return {history_messages: history}; }
-    });
-    await app.loadHistory();
-    const sending = app.sendMessage();
-    const optimisticKey = app.entries.value.at(-1).id;
-    history = [...history, saved(1), saved(2)];
-    await app.loadHistory();
-    resolveSend({response: ['最新的回复'], conversation_round: 3, saved: true});
-    await app.nextReply();
-    await sending;
-    assert.deepEqual(Array.from(app.entries.value, turn => turn.round), [0, 1, 2, 3]);
-    assert.equal(app.entries.value.at(-1).id, optimisticKey);
-});
+    await app.loadConversations();
+    assert.deepEqual(app.conversations.value.map(c => c.id), [2, 1]);
+    assert.equal(app.currentConversationId.value, null);
 
-test('clearing history keeps the draft and ignores in-flight history from before clearing', async () => {
-    let resolveHistory;
-    const app = await harness({historyAPI: () => new Promise(resolve => { resolveHistory = resolve; })});
-    const loading = app.loadHistory();
+    await app.selectConversation(2);
+    assert.equal(app.currentConversationId.value, 2);
+    assert.equal(app.turns.value.length, 1);
+    assert.equal(app.turns.value[0].answer, '历史回答');
+
+    assert.equal(await app.renameConversation(2, '   '), false);
+    assert.equal(await app.renameConversation(2, '重命名后的会话'), true);
+    assert.equal(app.conversations.value.find(c => c.id === 2).title, '重命名后的会话');
+
+    assert.equal(await app.deleteConversation(2), true);
+    assert.deepEqual(deletedIds, [2]);
+    assert.equal(app.currentConversationId.value, null);
+    assert.equal(app.turns.value.length, 0);
+
+    app.draft.value = '保留草稿';
     app.clearHistory();
-    resolveHistory({history_messages: [saved(0)]});
-    await loading;
-    assert.equal(app.entries.value.length, 0);
-    assert.equal(app.draft.value, '原文');
+    assert.equal(app.conversations.value.length, 0);
+    assert.equal(app.draft.value, '保留草稿');
+
+    app.nextAccount();
+    assert.equal(app.draft.value, '');
 });
 
-async function workspaceHarness(t, initialEntries = []) {
+test('mid-stream disconnect preserves streamed parts while 404 stale conversation self-heals to new chat', async () => {
+    let call = 0;
+    const app = createChatHarness({
+        async listConversationsAPI() {
+            return {conversations: [{id: 88, title: '已被另一标签页删除', created_at: 1, updated_at: 2}]};
+        },
+        async getConversationAPI(id) {
+            return {conversation: {id, title: '已被另一标签页删除', created_at: 1, updated_at: 2}, turns: []};
+        },
+        async chatStreamAPI(_text, _cid, options) {
+            call++;
+            if (call === 1) {
+                throw new ChatNotStartedError('会话不存在或已删除', false, 404);
+            }
+            options.onEvent({event: 'token', data: {text: '已生成的一半代码'}});
+            options.onEvent({event: 'tool_start', data: {id: 'c1', name: 'get_weather', args: {city: '上海'}}});
+            throw new Error('聊天连接已中断，请稍后重试');
+        },
+    });
+
+    await app.loadConversations();
+    await app.selectConversation(88);
+    assert.equal(app.currentConversationId.value, 88);
+
+    // 1. 发送时发现会话已在其他窗口被删（404）：自动移除失效会话、切回新对话并保留原输入
+    app.draft.value = '继续分析';
+    await app.sendMessage();
+    assert.equal(app.currentConversationId.value, null);
+    assert.deepEqual(app.conversations.value, []);
+    assert.equal(app.draft.value, '继续分析');
+
+    // 2. 在新对话流式输出中途断网：保留已上屏的文本与工具卡片，并标记错误而非清空
+    await app.sendMessage();
+    assert.equal(app.turns.value.length, 1);
+    assert.equal(app.turns.value[0].answer, '已生成的一半代码');
+    assert.equal(app.turns.value[0].parts[1].status, 'error');
+    assert.equal(app.turns.value[0].streamError, '聊天连接已中断，请稍后重试');
+    assert.equal(app.draft.value, '');
+});
+
+test('inline conversation rename ignores Enter during IME composition and submits on committed Enter', async t => {
     const {ref} = await import('vue');
-    const entries = ref(initialEntries);
-    const body = {};
-    let activeElement;
+    const renamed = [];
     const globals = {
         window: new EventTarget(),
-        document: {body, get activeElement() { return activeElement?.parent ? activeElement : body; }},
+        document: {body: {}, activeElement: null, getElementById: () => null},
         ResizeObserver: class { observe() {} disconnect() {} },
-        Element: class { closest(selector) { return selector === 'dialog[open]' ? this : null; } }
+        matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}}),
     };
     const originals = new Map();
     for (const [name, value] of Object.entries(globals)) {
@@ -323,47 +374,128 @@ async function workspaceHarness(t, initialEntries = []) {
             else delete globalThis[name];
         }
     });
+
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
-            '../composables/useChat.ts': {useChat: () => ({
-                entries, draft: ref(''), busy: ref(false), isTyping: ref(false), reset() {}
-            })},
+            '../composables/useChat.ts': {
+                useChat: () => ({
+                    conversations: ref([{id: 5, title: '旧标题', created_at: 1, updated_at: 1}]),
+                    currentConversationId: ref(5),
+                    loadingConversation: ref(false),
+                    deletingConversation: ref(false),
+                    turns: ref([]),
+                    draft: ref(''),
+                    quote: ref(null),
+                    busy: ref(false),
+                    cancellable: ref(false),
+                    isTyping: ref(false),
+                    loadConversations: async () => {},
+                    startNewConversation: () => true,
+                    selectConversation: async () => true,
+                    renameConversation: async (id, title) => { renamed.push([id, title]); return true; },
+                    deleteConversation: async () => true,
+                    sendMessage: async () => {},
+                    cancelSend() {},
+                    activateFailure: async () => {},
+                    clearHistory() {},
+                    reset() {},
+                }),
+            },
             '../ts/chat_format.ts': chatFormat,
+            '../ts/markdown.ts': markdown,
         },
-        props: {ready: true, shortcut: 'enter', profile: null, persona: null, clearingHistory: false, showAlert() {}}
+        props: {ready: true, shortcut: 'enter', profile: null, persona: null, clearingHistory: false, showAlert() {}},
     });
-    const toggle = app.element('sidebar-zone').children[0];
-    toggle.props.onClick();
-    await nextTick();
-    const list = app.element('review-list');
-    list.querySelectorAll = () => list.children.filter(child => child.tag === 'button');
-    list.contains = node => node?.parent === list;
-    for (const result of list.querySelectorAll()) {
-        result.focus = () => { activeElement = result; };
-    }
-    return {entries, toggle, list, ...globals};
-}
 
-test('history search keeps keyboard focus when an optimistic result becomes uncertain', async t => {
-    const app = await workspaceHarness(t, [
-        {kind: 'turn', id: 'round-0', round: 0, user: '旧消息', replies: ['旧回复']},
-        {kind: 'turn', id: 'local-1', round: null, user: '新消息', replies: []}
-    ]);
-    const [optimistic, older] = app.list.querySelectorAll();
-    optimistic.focus();
-    app.entries.value[1] = {kind: 'notice', id: 'local-1', user: '新消息', message: '待确认'};
+    app.act('conv-rename-btn-5');
     await nextTick();
+    app.input('conv-rename-input-5', '中文标题');
+    // 输入法候选确认回车（isComposing 或 keyCode 229）不应提前提交
+    app.act('conv-rename-input-5', 'keydown', {key: 'Enter', isComposing: true});
+    app.act('conv-rename-input-5', 'keydown', {key: 'Enter', isComposing: false, keyCode: 229});
     await nextTick();
-    assert.ok(app.document.activeElement === older, 'focus should move to the remaining result');
+    assert.deepEqual(renamed, []);
+
+    // 正常回车提交重命名
+    app.act('conv-rename-input-5', 'keydown', {key: 'Enter', isComposing: false, keyCode: 13});
+    await flushAsync();
+    assert.deepEqual(renamed, [[5, '中文标题']]);
 });
 
-test('Escape in a modal leaves the history sidebar open', async t => {
-    const app = await workspaceHarness(t);
-    const escape = Object.assign(new Event('keydown', {cancelable: true, bubbles: true}), {key: 'Escape'});
-    Object.defineProperty(escape, 'target', {value: new app.Element()});
-    assert.equal(app.toggle.props['aria-expanded'], true);
-    app.window.dispatchEvent(escape);
+test('Escape in a modal leaves the conversation sidebar open', async t => {
+    const {ref} = await import('vue');
+    const globals = {
+        window: new EventTarget(),
+        document: {body: {}, activeElement: null},
+        ResizeObserver: class { observe() {} disconnect() {} },
+        matchMedia: query => ({matches: query.includes('max-width'), addEventListener() {}, removeEventListener() {}}),
+    };
+    const originals = new Map();
+    for (const [name, value] of Object.entries(globals)) {
+        originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+        Object.defineProperty(globalThis, name, {configurable: true, value});
+    }
+    let app;
+    t.after(() => {
+        app?.unmount();
+        for (const [name, original] of originals) {
+            if (original) Object.defineProperty(globalThis, name, original);
+            else delete globalThis[name];
+        }
+    });
+
+    app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
+        imports: {
+            './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
+            '../composables/useChat.ts': {
+                useChat: () => ({
+                    conversations: ref([]),
+                    currentConversationId: ref(null),
+                    loadingConversation: ref(false),
+                    turns: ref([]),
+                    draft: ref(''),
+                    quote: ref(null),
+                    busy: ref(false),
+                    cancellable: ref(false),
+                    isTyping: ref(false),
+                    loadConversations: async () => {},
+                    startNewConversation: () => true,
+                    selectConversation: async () => true,
+                    renameConversation: async () => true,
+                    deleteConversation: async () => true,
+                    sendMessage: async () => {},
+                    cancelSend() {},
+                    activateFailure: async () => {},
+                    clearHistory() {},
+                    reset() {},
+                }),
+            },
+            '../ts/chat_format.ts': chatFormat,
+            '../ts/markdown.ts': markdown,
+        },
+        props: {ready: true, shortcut: 'enter', profile: null, persona: null, clearingHistory: false, showAlert() {}},
+    });
+
+    // 窄屏默认收起，先点击展开
+    const toggle = app.element('sidebar-toggle');
+    assert.equal(toggle.props['aria-expanded'], false);
+    app.act('sidebar-toggle');
     await nextTick();
-    assert.equal(app.toggle.props['aria-expanded'], true);
+    assert.equal(toggle.props['aria-expanded'], true);
+
+    // 弹窗内的 Escape 不应收起侧栏
+    const modalTarget = {closest: selector => (selector === 'dialog[open]' ? {} : null)};
+    const escapeInModal = Object.assign(new Event('keydown', {cancelable: true, bubbles: true}), {key: 'Escape'});
+    Object.defineProperty(escapeInModal, 'target', {value: modalTarget});
+    globals.window.dispatchEvent(escapeInModal);
+    await nextTick();
+    assert.equal(toggle.props['aria-expanded'], true);
+
+    // 非弹窗的 Escape 在窄屏下收起侧栏
+    const escapeOutside = Object.assign(new Event('keydown', {cancelable: true, bubbles: true}), {key: 'Escape'});
+    Object.defineProperty(escapeOutside, 'target', {value: {closest: () => null}});
+    globals.window.dispatchEvent(escapeOutside);
+    await nextTick();
+    assert.equal(toggle.props['aria-expanded'], false);
 });
