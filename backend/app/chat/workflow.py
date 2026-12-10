@@ -20,6 +20,7 @@ from app.llm.output_parser import (
 from app.llm.token_counter import count_tokens
 from app.logger.account_logging import logger
 from app.persona.loader import persona
+from app.tools.music_tool import bind_music_turn_context, extract_music_turn_context
 from app.tools.registry import CHAT_TOOLS
 
 
@@ -41,14 +42,79 @@ def get_total_tokens(message) -> int:
     return 0
 
 
+def _summarize_tool_only_parts(tool_parts: list[dict]) -> str:
+    summaries: list[str] = []
+    for part in tool_parts:
+        raw_output = str(part.get('output') or '')
+        parsed = _parse_music_payload(raw_output)
+        if parsed is not None:
+            msg = str(parsed.get('message') or '').split('（前端', 1)[0].strip()
+            if msg:
+                summaries.append(msg)
+                continue
+        name = str(part.get('name') or 'tool')
+        summaries.append(f'已完成 {name}')
+    return '；'.join(summaries) if summaries else '已完成工具操作。'
+
+
 def _estimate_context_tokens(memory: ConversationMemory) -> int:
     segments = [memory.abstract_cache] if memory.abstract_cache else []
     for turn in memory.history_cache:
         segments.append(turn['user'])
-        segments.append(turn['answer'])
+        answer = turn.get('answer') or ''
+        if answer.strip():
+            segments.append(answer)
+        else:
+            tool_parts = [
+                part for part in turn.get('parts', ())
+                if isinstance(part, dict) and part.get('type') == 'tool'
+            ]
+            for part in tool_parts:
+                segments.append(str(part.get('output') or '')[:MAX_TOOL_CONTEXT_CHARS])
     joined = '\n'.join(segments)
     tokens = count_tokens(joined) if joined else 0
     return tokens + 4 * len(memory.history_cache)
+
+
+def _append_history_turn_messages(messages: list, turn: dict) -> None:
+    messages.append(HumanMessage(content=turn['user']))
+    answer = turn.get('answer') or ''
+    tool_parts = [
+        part for part in turn.get('parts', ())
+        if isinstance(part, dict) and part.get('type') == 'tool'
+    ]
+    if not answer.strip() and tool_parts:
+        turn_idx = turn.get('turn_index', 0)
+        normalized_calls = []
+        openai_raw_calls = []
+        tool_messages = []
+        for index, part in enumerate(tool_parts):
+            raw_id = str(part.get('id') or f'tool_{index}')
+            call_id = f'h{turn_idx}_{raw_id}'[:128]
+            tool_name = str(part.get('name') or 'unknown_tool')
+            raw_args = part.get('args')
+            tool_args = raw_args if isinstance(raw_args, dict) else {}
+            output = str(part.get('output') or '')[:MAX_TOOL_CONTEXT_CHARS]
+            normalized_calls.append({'id': call_id, 'name': tool_name, 'args': tool_args, 'type': 'tool_call'})
+            openai_raw_calls.append({
+                'id': call_id,
+                'type': 'function',
+                'function': {
+                    'name': tool_name,
+                    'arguments': json.dumps(tool_args, ensure_ascii=False),
+                },
+            })
+            tool_messages.append(ToolMessage(content=output, tool_call_id=call_id, name=tool_name))
+        messages.append(AIMessage(
+            content='',
+            tool_calls=normalized_calls,
+            additional_kwargs={'tool_calls': openai_raw_calls},
+        ))
+        messages.extend(tool_messages)
+        messages.append(AIMessage(content=_summarize_tool_only_parts(tool_parts)))
+        return
+
+    messages.append(AIMessage(content=answer))
 
 
 def _build_messages(user_input: str, memory: ConversationMemory | None) -> list:
@@ -58,10 +124,24 @@ def _build_messages(user_input: str, memory: ConversationMemory | None) -> list:
     messages: list = [SystemMessage(content=system_prompt)]
     if memory is not None:
         for turn in memory.history_cache:
-            messages.append(HumanMessage(content=turn['user']))
-            messages.append(AIMessage(content=turn['answer']))
+            _append_history_turn_messages(messages, turn)
     messages.append(HumanMessage(content=user_input))
     return messages
+
+
+def _iter_completed_tool_outputs(memory: ConversationMemory | None, current_parts: list[dict]):
+    if memory is not None:
+        for hist_turn in memory.history_cache:
+            for part in hist_turn.get('parts', ()):
+                if isinstance(part, dict) and part.get('type') == 'tool' and part.get('status') == 'ok':
+                    output = part.get('output')
+                    if isinstance(output, str) and output:
+                        yield output
+    for part in current_parts:
+        if part.get('type') == 'tool' and part.get('status') == 'ok':
+            output = part.get('output')
+            if isinstance(output, str) and output:
+                yield output
 
 
 def _normalize_tool_args(raw_args) -> tuple[dict, bool]:
@@ -202,6 +282,7 @@ def run_agent_turn(
         normalized_calls = []
         openai_raw_calls = []
         pending_executions = []
+        parsed_valid_calls = []
 
         for index, call in enumerate(tool_calls):
             call_dict = call if isinstance(call, dict) else {
@@ -212,6 +293,24 @@ def run_agent_turn(
             call_id = str(call_dict.get('id') or f'tool_{step}_{index}')[:128]
             tool_name = str(call_dict.get('name') or '')
             tool_args, args_valid = _normalize_tool_args(call_dict.get('args'))
+            parsed_valid_calls.append((call_id, tool_name, tool_args, args_valid))
+
+        # 当同一轮并行调用了立即播放的新曲目/歌单时，剔除冗余的切歌/停止/恢复指令，
+        # 避免双重触发播放器控制并破坏纯音乐卡片直出早退。
+        has_immediate_music_play = any(
+            args_valid and (
+                (name == 'play_music' and not bool(args.get('append')))
+                or (name == 'create_playlist' and args.get('autoplay', True) is not False)
+            )
+            for _, name, args, args_valid in parsed_valid_calls
+        )
+        if has_immediate_music_play:
+            parsed_valid_calls = [
+                entry for entry in parsed_valid_calls
+                if not (entry[1] == 'control_player' and entry[3] and entry[2].get('action') != 'pause')
+            ]
+
+        for call_id, tool_name, tool_args, args_valid in parsed_valid_calls:
             normalized_calls.append({'id': call_id, 'name': tool_name, 'args': tool_args, 'type': 'tool_call'})
             openai_raw_calls.append({
                 'id': call_id,
@@ -275,7 +374,11 @@ def run_agent_turn(
                     raw_output = f'未找到工具：{tool_name}'
                 else:
                     try:
-                        raw_result = tool.invoke(tool_args)
+                        music_ctx = extract_music_turn_context(
+                            _iter_completed_tool_outputs(memory, parts),
+                        )
+                        with bind_music_turn_context(music_ctx):
+                            raw_result = tool.invoke(tool_args)
                         status = 'ok'
                         raw_output = (
                             raw_result if isinstance(raw_result, str)

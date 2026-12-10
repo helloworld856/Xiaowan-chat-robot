@@ -57,6 +57,22 @@ def _row_to_turn(row) -> dict:
     }
 
 
+def _format_tool_part_for_summary(part: dict) -> str:
+    name = part.get('name') or 'unknown'
+    status = part.get('status') or 'unknown'
+    raw_output = part.get('output')
+    if status == 'ok' and isinstance(raw_output, str) and '"_xiaowan_music"' in raw_output:
+        try:
+            parsed = json.loads(raw_output)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict) and parsed.get('_xiaowan_music') is True:
+            msg = str(parsed.get('message') or '').split('（前端', 1)[0].strip()
+            if msg:
+                return f'[调用工具 {name} -> {msg}]'
+    return f'[调用工具 {name} -> {status}]'
+
+
 def format_history_dialogue(rows: list[dict], *, bot_name: str = '小晚') -> str:
     """将历史轮次渲染为可读对话文本，供摘要压缩模型输入。"""
     if not rows:
@@ -65,7 +81,7 @@ def format_history_dialogue(rows: list[dict], *, bot_name: str = '小晚') -> st
     for row in rows:
         lines = [f"用户：{row['user']}"]
         tool_summaries = [
-            f"[调用工具 {part.get('name')} -> {part.get('status')}]"
+            _format_tool_part_for_summary(part)
             for part in row.get('parts', ())
             if isinstance(part, dict) and part.get('type') == 'tool'
         ]

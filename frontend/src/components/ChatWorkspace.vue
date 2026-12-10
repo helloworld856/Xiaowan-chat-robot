@@ -627,7 +627,7 @@ defineExpose({loadConversations, clearHistory, reset});
                     </div>
                 </div>
 
-                <div ref="composerDock" class="chat-dock">
+                <div ref="composerDock" class="chat-dock" @pointerdown="activeBubble = ''">
                     <button id="comeToBottom" type="button" title="回到底部" aria-label="回到底部"
                         :class="{visible: showBottomButton}" @click="scrollToBottom">
                         <img src="/ico/arrow.png" alt="">

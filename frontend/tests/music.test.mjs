@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import {compileModule} from './vue-harness.mjs';
+import {compileModule, mountComponent} from './vue-harness.mjs';
 
 const musicModule = compileModule(fs.readFileSync(new URL('../src/ts/music.ts', import.meta.url), 'utf8'));
 const playerModule = compileModule(
@@ -129,4 +129,45 @@ test('music player surfaces friendly notice when browser blocks autoplay', async
 
     assert.equal(player.playing.value, false);
     assert.match(player.notice.value, /自动播放/);
+});
+
+test('duplicate MusicCards for the same track only show active state and progress on one card at a time', () => {
+    const audio = createFakeAudio();
+    const player = createMusicPlayer(() => audio);
+    const cardUrl = new URL('../src/components/MusicCard.vue', import.meta.url);
+    const customPlayerImports = {
+        '../composables/useMusicPlayer.ts': {useMusicPlayer: () => player},
+        '../ts/music.ts': musicModule,
+    };
+
+    const payload = parseMusicToolPayload(JSON.stringify({
+        _xiaowan_music: true,
+        kind: 'play',
+        message: '正在播放',
+        tracks: [makeTrack('9999999999999999', '忽然之间', '洛依er')],
+    }));
+    assert.ok(payload);
+
+    // 挂载第一张卡片并触发 SSE 播放
+    const firstCard = mountComponent(cardUrl, {imports: customPlayerImports, props: {payload}});
+    player.applyMusicAction({action: 'play_track', track: payload.tracks[0]});
+    firstCard.update();
+
+    // 挂载同曲目的第二张新卡片：仅最新卡片显示暂停态与进度条，旧卡片自动退回待播态
+    const secondCard = mountComponent(cardUrl, {imports: customPlayerImports, props: {payload}});
+    player.applyMusicAction({action: 'play_track', track: payload.tracks[0]});
+    firstCard.update();
+    secondCard.update();
+
+    assert.equal(player.isCardTrackCurrent('music-card-1', '9999999999999999'), false);
+    assert.equal(player.isCardTrackCurrent('music-card-2', '9999999999999999'), true);
+
+    // 用户主动激活旧卡片时，进度条控制权平滑切回旧卡片
+    player.activateCard('music-card-1');
+    assert.equal(player.isCardTrackCurrent('music-card-1', '9999999999999999'), true);
+    assert.equal(player.isCardTrackCurrent('music-card-2', '9999999999999999'), false);
+
+    firstCard.unmount();
+    assert.equal(player.isCardTrackCurrent('music-card-2', '9999999999999999'), true);
+    secondCard.unmount();
 });

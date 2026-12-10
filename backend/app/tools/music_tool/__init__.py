@@ -1,4 +1,12 @@
-from .music import control_player, create_playlist, play_music, search_music
+from .music import (
+    MusicTurnContext,
+    bind_music_turn_context,
+    control_player,
+    create_playlist,
+    extract_music_turn_context,
+    play_music,
+    search_music,
+)
 from .music_spec import (
     CONTROL_PLAYER_SPEC,
     CREATE_PLAYLIST_SPEC,
@@ -7,6 +15,9 @@ from .music_spec import (
 )
 
 __all__ = [
+    'MusicTurnContext',
+    'bind_music_turn_context',
+    'extract_music_turn_context',
     'search_music',
     'play_music',
     'create_playlist',

@@ -358,6 +358,7 @@ body {
     position: absolute;
     inset-inline: var(--dock-inset);
     bottom: var(--dock-bottom);
+    z-index: 10;
 }
 
 #chat-quote-bar {

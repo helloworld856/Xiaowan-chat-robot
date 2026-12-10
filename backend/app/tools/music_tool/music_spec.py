@@ -40,14 +40,16 @@ PLAY_MUSIC_SPEC = {
         "name": "play_music",
         "description": (
             "在对话气泡内的音乐卡片中立即播放本地音乐文件夹里的一首歌曲。"
-            "可传入 search_music 返回的 track_id，或传歌名/歌手关键词；若用户说“来首音乐”“随便放一首”，留空或传“随机播放”即可从本地曲库随机点播。"
+            "可传入 search_music 返回的 track_id，或传歌名/歌手关键词；"
+            "若用户说“来首音乐”“随便放一首”“换一首”“换首歌”“切歌”“再来一首”，直接调用本工具并将 query 留空，"
+            "系统会自动避开本会话刚播放过的曲目随机切换新歌，切勿同时叠加调用 control_player。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "本地曲库中的歌名、歌手名或关键词；随机播放时可留空。",
+                    "description": "本地曲库中的歌名、歌手名或关键词；随机播放或“换一首/切歌”时请留空。",
                 },
                 "track_id": {
                     "type": "string",
@@ -103,8 +105,9 @@ CONTROL_PLAYER_SPEC = {
     "function": {
         "name": "control_player",
         "description": (
-            "控制当前正在播放的气泡音乐卡片：暂停（pause）、继续播放（resume）、"
-            "下一首（next）、上一首（prev）或停止（stop）。"
+            "控制当前正在播放的气泡音乐卡片状态：暂停（pause）、继续播放（resume）、停止（stop），"
+            "或在已创建的歌单列表内切到下一首（next）/上一首（prev）。"
+            "注意：单曲播放时若用户说“换一首/切歌/再来一首”，请直接调用 play_music 随机切换新歌，不要同时调用 control_player 与 play_music。"
         ),
         "parameters": {
             "type": "object",

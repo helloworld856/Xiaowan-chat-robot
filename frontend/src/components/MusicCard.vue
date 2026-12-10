@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, ref} from 'vue';
+import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import {formatDurationSeconds} from '../ts/music.ts';
 import type {MusicPayload, MusicTrack} from '../ts/music.ts';
@@ -9,7 +9,20 @@ const props = defineProps<{
 }>();
 
 const player = useMusicPlayer();
+const cardUid = player.allocateCardId();
 const brokenCovers = ref<Set<string>>(new Set());
+
+watch(
+    () => props.payload.tracks,
+    tracks => {
+        player.registerCard(cardUid, tracks.map(item => item.id));
+    },
+    {immediate: true},
+);
+
+onBeforeUnmount(() => {
+    player.unregisterCard(cardUid);
+});
 
 const isSingleTrack = computed(() => props.payload.tracks.length === 1);
 const singleTrack = computed(() => (props.payload.tracks.length === 1 ? props.payload.tracks[0] : null));
@@ -19,16 +32,12 @@ const listHeading = computed(() => {
     return '本地音乐';
 });
 
-const hasActiveTrackInCard = computed(() => {
-    const active = player.currentTrack.value;
-    if (!active) return false;
-    return props.payload.tracks.some(item => item.id === active.id);
-});
+const hasActiveTrackInCard = computed(() => props.payload.tracks.some(item => isCurrentTrack(item)));
 
 const maxDuration = computed(() => (player.duration.value > 0 ? player.duration.value : 1));
 
 function isCurrentTrack(track: MusicTrack): boolean {
-    return player.currentTrack.value?.id === track.id;
+    return player.isCardTrackCurrent(cardUid, track.id);
 }
 
 function isPlayingTrack(track: MusicTrack): boolean {
@@ -38,14 +47,19 @@ function isPlayingTrack(track: MusicTrack): boolean {
 function handlePlayOrToggle(track: MusicTrack) {
     if (isCurrentTrack(track)) {
         player.togglePlay();
+    } else if (player.currentTrack.value?.id === track.id) {
+        player.activateCard(cardUid);
+        if (!player.playing.value) {
+            player.resume();
+        }
     } else {
-        player.playTrack(track, props.payload.tracks, props.payload.playlist_title || '');
+        player.playTrack(track, props.payload.tracks, props.payload.playlist_title || '', cardUid);
     }
 }
 
 function handlePlayAll() {
     if (!props.payload.tracks.length) return;
-    player.loadPlaylist(props.payload.tracks, props.payload.playlist_title || '', true);
+    player.loadPlaylist(props.payload.tracks, props.payload.playlist_title || '', true, cardUid);
 }
 
 function markCoverBroken(trackId: string) {

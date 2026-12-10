@@ -176,6 +176,152 @@ class MusicToolTests(unittest.TestCase):
         self.assertEqual(play_result['turn']['parts'][0]['name'], 'play_music')
         self.assertTrue(any(ev == 'music_action' and p.get('action') == 'play_track' for ev, p in play_events))
 
+    def test_multi_turn_switch_avoids_repeats_and_preserves_music_history_for_model(self):
+        from types import SimpleNamespace
+
+        seen_messages = []
+
+        class RecordingStubModel:
+            def __init__(self, turns):
+                self._turns = list(turns)
+
+            def stream(self, messages):
+                seen_messages.append(list(messages))
+                for chunk in self._turns.pop(0):
+                    yield chunk
+
+        fake_memory = SimpleNamespace(
+            conversation_id=1,
+            abstract_cache='',
+            history_cache=[],
+            has_older_history=False,
+            next_turn_index=0,
+            refresh_if_needed=lambda: None,
+            compress_history=lambda _m: None,
+        )
+
+        def record_turn(turn):
+            fake_memory.history_cache.append(turn)
+            fake_memory.next_turn_index = turn['turn_index'] + 1
+            return True, {'id': 1, 'title': '音乐测试', 'created_at': 1, 'updated_at': 2}
+
+        fake_memory.record_turn = record_turn
+        music_tools = [t for t in CHAT_TOOLS if t.name in {'play_music', 'control_player'}]
+        summary_model = RecordingStubModel([])
+
+        played_ids = []
+        for idx, prompt in enumerate(('放首歌', '换一首', '再换一首', '继续换一首')):
+            model = RecordingStubModel([
+                [AIMessageChunk(
+                    content='',
+                    tool_calls=[{'id': f'play_{idx}', 'name': 'play_music', 'args': {'query': ''}, 'type': 'tool_call'}],
+                )],
+            ])
+            events = []
+            res = workflow.run_agent_turn(
+                prompt,
+                fake_memory,
+                (summary_model, model),
+                emit=lambda ev, data: events.append((ev, data)),
+                tools=music_tools,
+            )
+            self.assertEqual(res['turn']['answer'], '')
+            actions = [p for ev, p in events if ev == 'music_action']
+            self.assertEqual(len(actions), 1)
+            played_ids.append(actions[0]['track']['id'])
+
+        # 前三轮必走遍曲库全部 3 首不同歌曲，第四轮也绝不与第三轮重复
+        self.assertEqual(len(set(played_ids[:3])), 3)
+        self.assertNotEqual(played_ids[3], played_ids[2])
+
+        # 第二轮请求模型时，历史消息中已包含首轮纯卡片点播的 ToolMessage 上下文而非空白回复
+        second_turn_msgs = seen_messages[1]
+        self.assertTrue(any(getattr(m, 'type', '') == 'tool' and '"_xiaowan_music"' in m.content for m in second_turn_msgs))
+
+    def test_parallel_control_player_and_play_music_deduplicates_and_single_track_library_reports_honestly(self):
+        from types import SimpleNamespace
+
+        class StubModel:
+            def __init__(self, turns):
+                self._turns = list(turns)
+
+            def stream(self, _messages):
+                for chunk in self._turns.pop(0):
+                    yield chunk
+
+        # 复现模型同时并行调用 control_player(next) + play_music()：应自动剔除冗余 control_player 并纯卡片早退
+        parallel_model = StubModel([
+            [AIMessageChunk(
+                content='',
+                tool_calls=[
+                    {'id': 'c_next', 'name': 'control_player', 'args': {'action': 'next'}, 'type': 'tool_call'},
+                    {'id': 'c_play', 'name': 'play_music', 'args': {'query': '换一首'}, 'type': 'tool_call'},
+                ],
+            )],
+        ])
+        summary_model = StubModel([])
+        music_tools = [t for t in CHAT_TOOLS if t.name in {'play_music', 'control_player'}]
+        events = []
+        result = workflow.run_agent_turn(
+            '换一首',
+            None,
+            (summary_model, parallel_model),
+            emit=lambda ev, data: events.append((ev, data)),
+            tools=music_tools,
+        )
+        self.assertEqual(result['turn']['answer'], '')
+        self.assertEqual([p['name'] for p in result['turn']['parts']], ['play_music'])
+        music_actions = [p for ev, p in events if ev == 'music_action']
+        self.assertEqual(len(music_actions), 1)
+        self.assertEqual(music_actions[0]['action'], 'play_track')
+
+        # 无活跃多曲目歌单时，单独调用 control_player(next) 也应自动从本地曲库切换另一首新歌
+        first_id = music_actions[0]['track']['id']
+        fake_memory = SimpleNamespace(
+            conversation_id=2,
+            abstract_cache='',
+            history_cache=[result['turn']],
+            has_older_history=False,
+            next_turn_index=1,
+            refresh_if_needed=lambda: None,
+            compress_history=lambda _m: None,
+            record_turn=lambda _t: (True, {'id': 2, 'title': '切歌', 'created_at': 1, 'updated_at': 2}),
+        )
+        ctrl_only_model = StubModel([
+            [AIMessageChunk(
+                content='',
+                tool_calls=[{'id': 'c_only', 'name': 'control_player', 'args': {'action': 'next'}, 'type': 'tool_call'}],
+            )],
+        ])
+        ctrl_events = []
+        ctrl_res = workflow.run_agent_turn(
+            '下一首',
+            fake_memory,
+            (summary_model, ctrl_only_model),
+            emit=lambda ev, data: ctrl_events.append((ev, data)),
+            tools=music_tools,
+        )
+        self.assertEqual(ctrl_res['turn']['answer'], '')
+        ctrl_actions = [p for ev, p in ctrl_events if ev == 'music_action']
+        self.assertEqual(len(ctrl_actions), 1)
+        self.assertEqual(ctrl_actions[0]['action'], 'play_track')
+        self.assertNotEqual(ctrl_actions[0]['track']['id'], first_id)
+
+        # 曲库仅有 1 首歌且已播放过时，请求“换一首”应诚实告知无其他歌曲可切换，不重复渲染卡片
+        with tempfile.TemporaryDirectory() as one_dir, patch(
+            'app.tools.music_tool.client.paths.MUSIC_DIR', Path(one_dir),
+        ):
+            (Path(one_dir) / '忽然之间 - 洛依er.flac').write_bytes(b'fLaC-only-one')
+            first_play = play_music('')
+            first_payload = json.loads(first_play)
+            self.assertEqual(first_payload['kind'], 'play')
+            from app.tools.music_tool import bind_music_turn_context, extract_music_turn_context
+            ctx = extract_music_turn_context([first_play])
+            with bind_music_turn_context(ctx):
+                second_switch = play_music('换一首')
+            self.assertIn('只有 1 首歌曲', second_switch)
+            self.assertNotIn('"_xiaowan_music"', second_switch)
+
 
 class LocalMusicStreamApiTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

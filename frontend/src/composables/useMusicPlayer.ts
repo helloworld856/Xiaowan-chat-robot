@@ -27,11 +27,67 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
     const muted = ref(false);
     const mode = ref<PlayMode>('list');
     const notice = ref('');
+    const mountedCards = ref<Array<{cardId: string; trackIds: string[]}>>([]);
+    const pinnedCardId = ref('');
+    let nextCardSeq = 0;
+
+    function allocateCardId(): string {
+        return `music-card-${++nextCardSeq}`;
+    }
 
     const currentTrack = computed<MusicTrack | null>(() => {
         const index = currentIndex.value;
         return index >= 0 && index < queue.value.length ? queue.value[index] : null;
     });
+
+    const activeCardId = computed<string>(() => {
+        const active = currentTrack.value;
+        if (!active) return '';
+        const cards = mountedCards.value;
+        if (pinnedCardId.value) {
+            const pinned = cards.find(
+                entry => entry.cardId === pinnedCardId.value && entry.trackIds.includes(active.id),
+            );
+            if (pinned) return pinned.cardId;
+        }
+        for (let i = cards.length - 1; i >= 0; i--) {
+            if (cards[i].trackIds.includes(active.id)) {
+                return cards[i].cardId;
+            }
+        }
+        return '';
+    });
+
+    function registerCard(cardId: string, trackIds: readonly string[]) {
+        if (!cardId) return;
+        const nextIds = [...trackIds];
+        const existingIndex = mountedCards.value.findIndex(entry => entry.cardId === cardId);
+        if (existingIndex >= 0) {
+            const copy = [...mountedCards.value];
+            copy[existingIndex] = {cardId, trackIds: nextIds};
+            mountedCards.value = copy;
+        } else {
+            mountedCards.value = [...mountedCards.value, {cardId, trackIds: nextIds}];
+        }
+    }
+
+    function unregisterCard(cardId: string) {
+        if (!cardId) return;
+        mountedCards.value = mountedCards.value.filter(entry => entry.cardId !== cardId);
+        if (pinnedCardId.value === cardId) {
+            pinnedCardId.value = '';
+        }
+    }
+
+    function activateCard(cardId: string) {
+        pinnedCardId.value = cardId;
+    }
+
+    function isCardTrackCurrent(cardId: string, trackId: string): boolean {
+        if (currentTrack.value?.id !== trackId) return false;
+        if (mountedCards.value.length === 0) return true;
+        return activeCardId.value === cardId;
+    }
 
     let audio: AudioLike | null = null;
     let loadGeneration = 0;
@@ -145,7 +201,8 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         }
     }
 
-    function playTrack(track: MusicTrack, contextTracks?: MusicTrack[], title = '') {
+    function playTrack(track: MusicTrack, contextTracks?: MusicTrack[], title = '', cardId = '') {
+        pinnedCardId.value = cardId;
         if (contextTracks && contextTracks.length > 0) {
             const unique: MusicTrack[] = [];
             const seen = new Set<string>();
@@ -165,10 +222,6 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
 
         const existingIndex = queue.value.findIndex(item => item.id === track.id);
         if (existingIndex >= 0) {
-            if (currentIndex.value === existingIndex && currentTrack.value) {
-                resume();
-                return;
-            }
             currentIndex.value = existingIndex;
         } else {
             queue.value = [...queue.value, track];
@@ -188,8 +241,9 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         }
     }
 
-    function loadPlaylist(tracks: MusicTrack[], title = '', autoplay = true) {
+    function loadPlaylist(tracks: MusicTrack[], title = '', autoplay = true, cardId = '') {
         if (!tracks.length) return;
+        pinnedCardId.value = cardId;
         const unique: MusicTrack[] = [];
         const seen = new Set<string>();
         for (const item of tracks) {
@@ -369,12 +423,14 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         currentTime.value = 0;
         duration.value = 0;
         notice.value = '';
+        pinnedCardId.value = '';
     }
 
     return {
         queue,
         currentIndex,
         currentTrack,
+        activeCardId,
         playlistTitle,
         playing,
         loading,
@@ -384,6 +440,11 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         muted,
         mode,
         notice,
+        allocateCardId,
+        registerCard,
+        unregisterCard,
+        activateCard,
+        isCardTrackCurrent,
         playTrack,
         enqueueTrack,
         loadPlaylist,
