@@ -3,6 +3,7 @@ import json
 import re
 from logging import WARNING
 
+from app.chat.errors import ChatNotStarted
 from app.llm.output_parser import model_text, replace_invalid_unicode
 from app.logger.account_logging import log_event, logger
 from app.persona.loader import TEXT_COMPRESS_PERSONA, persona
@@ -366,21 +367,25 @@ class ConversationMemory:
         return True, self.conversation_dict()
 
     @staticmethod
-    def _invoke_summary_model(summary_model, prompt: str) -> str:
+    def _invoke_summary_model(summary_model, prompt: str, *, meter=None) -> str:
         payload = [
             {'role': 'system', 'content': TEXT_COMPRESS_PERSONA},
             {'role': 'user', 'content': prompt},
         ]
+        if meter is not None:
+            meter.check_access()
         try:
             result = summary_model.invoke(payload)
         except TypeError:
             result = summary_model.invoke({'messages': payload})
+        if meter is not None:
+            meter.record(payload, result)
         if isinstance(result, dict) and 'messages' in result:
             messages = result.get('messages') or []
             return model_text(messages[-1].content) if messages else ''
         return model_text(getattr(result, 'content', result))
 
-    def compress_history(self, summary_model) -> None:
+    def compress_history(self, summary_model, *, meter=None) -> None:
         # 从数据库读取最早的未压缩轮次，缓存窗口之外的早期轮次也会按序归入摘要。
         count = min(len(self.history_cache) // 2, HISTORY_COMPRESSION_BATCH_SIZE)
         if count == 0:
@@ -408,7 +413,7 @@ class ConversationMemory:
 {format_history_dialogue(older, bot_name=persona.BOT_NAME)}
 
 请合并已有摘要与这批对话，输出完整的更新摘要。若两部分都没有值得保留的信息，写「暂无需要延续的上下文信息。」"""
-            summary = self._invoke_summary_model(summary_model, prompt)
+            summary = self._invoke_summary_model(summary_model, prompt, meter=meter)
             if not summary.strip():
                 raise ValueError('模型返回的摘要为空')
 
@@ -428,6 +433,8 @@ class ConversationMemory:
                     if has_older_history:
                         history, has_older_history = self._read_recent_uncompressed(cursor, cutoff)
                 self._commit(db)
+        except ChatNotStarted:
+            raise
         except Exception as error:
             log_event('history_compression', level=WARNING, outcome='failed', error=type(error).__name__,
                       attempted_rounds=count)

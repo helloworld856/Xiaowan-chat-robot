@@ -318,11 +318,13 @@ class PersonalModelStore:
             self._publish(user_id, resolved, agents, cleanup)
             return True
 
-    def agents_for(self, user_id: int, *, scope: ExitStack | None = None):
+    def agents_for(self, user_id: int, *, scope: ExitStack | None = None, on_select=None):
         """调用方传入本轮的 ExitStack，保证模型切换或淘汰不会中断在途调用。"""
         with ExitStack() as cleanup, self.paths.lock(user_id):
             try:
                 model = self._active(self._read(user_id, persist=True))
+                if model is not None and on_select is not None:
+                    on_select(model.public_model())
             except (OSError, ValueError):
                 with self._agents_lock:
                     self._drop(user_id, cleanup)

@@ -1,0 +1,209 @@
+/* 播放器与输入框共用 chat-dock，聊天记录会为两者的实际高度留出空间。 */
+#music-mini {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0.25rem;
+    margin-bottom: 0.45rem;
+    padding: 0.35rem 0.55rem;
+    color: var(--bot-text);
+    background: var(--menu-bg);
+    border: 1px solid var(--code-border);
+    border-radius: 1rem;
+    box-shadow: var(--chat-shadow);
+    backdrop-filter: blur(12px);
+}
+
+:is(#music-mini, #music-dialog) button, .music-add {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2rem;
+    min-height: 2rem;
+    background: transparent;
+    border: none;
+    border-radius: 0.65rem;
+    color: inherit;
+    font: inherit;
+    font-size: 0.86rem;
+    cursor: pointer;
+}
+
+:is(#music-mini, #music-dialog) button:hover:not(:disabled), .music-add:hover {
+    background: var(--menu-hover);
+}
+
+:is(#music-mini, #music-dialog) :is(button, input):focus-visible, .music-add:focus-visible {
+    outline: 2px solid var(--select-accent);
+    outline-offset: -1px;
+}
+
+.music-add, #music-mini #music-dismiss, #music-dialog .music-close {
+    color: var(--select-accent);
+    font-size: 1.25rem;
+    line-height: 1;
+}
+
+#music-mini .music-now {
+    min-width: 0;
+    gap: 0.55rem;
+    text-align: left;
+}
+
+#music-mini :is(.music-title, .music-artist) {
+    display: block;
+    margin: 0;
+    line-height: 1.35;
+}
+
+.music-transport, .music-scrubber {
+    display: flex;
+    align-items: center;
+}
+
+.music-scrubber {
+    gap: 0.3rem;
+    padding-inline: 0.5rem;
+    min-width: 0;
+}
+
+:is(#music-mini, #music-dialog) input[type="range"] {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    accent-color: var(--select-accent);
+    cursor: pointer;
+}
+
+#music-mini svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    fill: currentColor;
+}
+
+#music-mini #music-toggle {
+    border-radius: 50%;
+    color: var(--btn-text);
+    background: var(--btn-bg);
+}
+
+#music-mini #music-queue {
+    gap: 0.2rem;
+    padding-inline: 0.35rem;
+    font-variant-numeric: tabular-nums;
+}
+
+#music-mini .music-notice {
+    grid-column: 1 / -1;
+    margin: 0;
+    text-align: center;
+}
+
+#music-dialog {
+    margin: auto;
+    width: min(32rem, 94vw);
+    max-width: none;
+    max-height: 90dvh;
+    border: 1px solid var(--code-border);
+    border-radius: 1.15rem;
+    background: var(--setting-bg);
+    color: var(--bot-text);
+    box-shadow: var(--chat-shadow);
+    font-size: 0.9rem;
+}
+
+#music-dialog::backdrop { background: rgb(12 19 30 / 36%); }
+
+.music-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+    max-height: min(40rem, 89dvh);
+}
+
+.music-panel :is(header, footer, li, .music-actions) {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 0.4rem;
+}
+
+.music-panel :is(header, footer) { justify-content: flex-end; }
+.music-panel h2 { flex: 1; font-size: 1.1rem; line-height: 1.35; }
+.music-panel footer > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.music-panel :is(small, .music-empty, .music-status, footer > span) { color: var(--code-muted); }
+.music-panel .music-status { overflow-wrap: anywhere; }
+.music-panel .music-empty { padding: 1rem 0; text-align: center; }
+.music-panel .music-actions { flex-wrap: wrap; }
+#music-dialog button { color: var(--select-accent); padding: 0.35rem 0.65rem; }
+#music-dialog button:disabled { opacity: 0.5; cursor: default; }
+#music-dialog .music-primary { background: var(--btn-bg); color: var(--btn-text); }
+#music-dialog .music-primary:hover:not(:disabled), #music-mini #music-toggle:hover { background: var(--btn-hover); }
+#music-dialog .music-delete { color: #ba303a; }
+html.theme4 #music-dialog .music-delete { color: #ffa0a0; }
+
+#music-dialog :is(input[type="text"], input[type="search"]) {
+    width: 100%;
+    flex: 1 0 auto;
+    min-width: 0;
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 0.65rem;
+    padding: 0.45rem 0.65rem;
+    color: inherit;
+    font: inherit;
+    font-size: 1rem;
+}
+
+#music-dialog input[type="search"] { flex: 1; }
+#music-dialog input[type="range"] { max-width: 9rem; }
+
+.music-items {
+    list-style: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
+.music-items li { padding-block: 0.35rem; }
+.music-items li + li { border-top: 1px solid var(--code-border); }
+.music-items .current { background: var(--menu-hover); border-radius: 0.6rem; }
+
+#music-dialog .music-item-name {
+    flex: 1;
+    min-width: 0;
+    display: block;
+    text-align: left;
+    color: var(--bot-text);
+    overflow-wrap: anywhere;
+    padding: 0.25rem;
+}
+
+.music-item-name small { display: block; font-size: 0.78rem; }
+
+@media (max-width: 660px) {
+    #music-mini {
+        grid-template-columns: minmax(0, 1fr) auto auto auto;
+        padding: 0.3rem 0.4rem;
+        gap: 0.1rem;
+    }
+    #music-mini .music-scrubber { grid-column: 1 / -1; grid-row: 2; padding-inline: 0.25rem; }
+    #music-mini .music-time { font-size: 0.68rem; }
+    #music-mini .music-transport button { min-width: 2.2rem; min-height: 2.2rem; }
+    #music-mini .music-now { gap: 0.35rem; }
+    .music-panel { padding: 0.8rem; gap: 0.5rem; }
+    #music-dialog button { min-height: 2.35rem; padding-inline: 0.5rem; }
+    .music-items li { gap: 0.1rem; }
+    .music-card :is(.music-row, .music-single-main) { gap: 0.3rem; }
+    .music-card .music-list-footer .music-progress-bar { min-width: 0; }
+    .music-card .music-list-footer .music-range { width: 100%; }
+}
+
+@media (max-width: 400px) {
+    #music-mini .music-cover { display: none; }
+    .music-card .music-cover-lg { width: 2.5rem; height: 2.5rem; }
+    .music-card .music-row { padding-inline: 0; }
+    .music-card .music-list-footer { flex-wrap: wrap; }
+}

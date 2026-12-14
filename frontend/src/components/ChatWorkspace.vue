@@ -628,6 +628,7 @@ defineExpose({loadConversations, clearHistory, reset});
                         :class="{visible: showBottomButton}" @click="scrollToBottom">
                         <img src="/ico/arrow.png" alt="">
                     </button>
+                    <slot name="music" />
                     <ChatComposer :key="composerRevision" ref="composer" v-model="draft" :shortcut="shortcut"
                         :locked="locked" :cancellable="cancellable" :quote="quote"
                         @send="sendMessage" @cancel="chatState.cancelSend?.()" @clear-quote="chatState.clearQuote?.()" />

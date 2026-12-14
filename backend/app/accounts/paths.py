@@ -17,7 +17,7 @@ from app.utils.files import (
     sync_directory,
 )
 
-FileName = Literal['profile.json', 'model.json', 'preferences.json']
+FileName = Literal['profile.json', 'model.json', 'preferences.json', 'tools.json']
 WINDOWS_DEVICE_NAME = re.compile(r'CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]', re.IGNORECASE)
 DIRECTORY_MIGRATION_MARKER = '.legacy-account.json'
 

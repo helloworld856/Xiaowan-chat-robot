@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.chat.errors import ChatNotStarted
 from app.chat.progress import ChatCancelled
 from app.logger.account_logging import logger
+from app.tools.access import bind_tool_account
 from app.tools.music_tool import MusicPlayerState, bind_music_player_state
 
 TURN_ID_PATTERN = r'^[A-Za-z0-9_-]{1,64}$'
@@ -51,7 +52,8 @@ async def chat_stream(req: ChatStreamRequest, request: Request):
     try:
         _validate_user_input(request, req.user_input)
         # begin_stream 创建的任务会继承本次请求的上下文，并复制到模型工作线程。
-        with bind_music_player_state(req.music_state):
+        paths = getattr(request.app.state, 'user_data_paths', None)
+        with bind_music_player_state(req.music_state), bind_tool_account(paths, request.state.user.id):
             events = await request.app.state.chat.begin_stream(
                 request.state.user,
                 req.user_input,

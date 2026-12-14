@@ -17,11 +17,13 @@ class ChatToolTests(unittest.TestCase):
     def test_model_receives_explicit_function_and_parameter_descriptions(self):
         self.assertEqual(
             set(self.tools),
-            {'get_weather', 'get_current_time', 'search_music', 'play_music', 'create_playlist', 'control_player'},
+            {'get_weather', 'get_current_time', 'calculate', 'search_music', 'play_music', 'create_playlist',
+             'control_player'},
         )
         for name, parameter, required in (
             ('get_weather', 'city', ['city']),
             ('get_current_time', 'timezone', []),
+            ('calculate', 'expression', ['expression']),
             ('search_music', 'query', []),
             ('play_music', 'query', []),
             ('create_playlist', 'title', ['title']),

@@ -58,6 +58,38 @@ def initialize_schema(pool):
         if cursor.fetchone() is None:
             cursor.execute('ALTER TABLE users ADD COLUMN uses_username_directory BOOLEAN NOT NULL DEFAULT FALSE')
         cursor.execute('''
+            CREATE TABLE IF NOT EXISTS account_limits (
+                user_id BIGINT UNSIGNED PRIMARY KEY,
+                enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                daily_limit BIGINT UNSIGNED NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        ''')
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS token_usage_daily (
+                user_id BIGINT UNSIGNED NOT NULL,
+                usage_date DATE NOT NULL,
+                provider VARCHAR(32) NOT NULL,
+                model_name VARCHAR(200) NOT NULL,
+                input_tokens BIGINT UNSIGNED NOT NULL,
+                output_tokens BIGINT UNSIGNED NOT NULL,
+                requests BIGINT UNSIGNED NOT NULL,
+                estimated_requests BIGINT UNSIGNED NOT NULL,
+                PRIMARY KEY (user_id, usage_date, provider, model_name),
+                INDEX idx_usage_date (usage_date, user_id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+        ''')
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS model_prices (
+                provider VARCHAR(32) NOT NULL,
+                model_name VARCHAR(200) NOT NULL,
+                input_price DECIMAL(13,6) NOT NULL,
+                output_price DECIMAL(13,6) NOT NULL,
+                PRIMARY KEY (provider, model_name)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin
+        ''')
+        cursor.execute('''
             CREATE TABLE IF NOT EXISTS user_preferences (
                 user_id BIGINT UNSIGNED PRIMARY KEY,
                 send_shortcut VARCHAR(16) NOT NULL,

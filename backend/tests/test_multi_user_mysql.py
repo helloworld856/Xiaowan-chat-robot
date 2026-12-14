@@ -279,7 +279,9 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                         if 'message B' in user_msg:
                             joined = '\n'.join(m.content for m in messages)
                             self.assertNotIn('wait for B', joined)
-                        yield AIMessageChunk(content=f'{label}::回复')
+                        yield AIMessageChunk(content=f'{label}::回复', usage_metadata={
+                            'input_tokens': 10, 'output_tokens': 4, 'total_tokens': 14,
+                        })
 
                     def invoke(self_, _):
                         return SimpleNamespace(content='summary')
@@ -386,6 +388,7 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                             detail = (await client.get(f"/conversations/{convs[0]['id']}")).json()
                             self.assertEqual([(t['user'], t['answer']) for t in detail['turns']], [(message, expected)])
 
+                        await self.check_admin_controls(a, b, registered_user['id'], user_credential)
                         new_admin_password = 'NewAdmin!2026'
                         changed = await a.post('/auth/password', json={
                             'current_password': credential, 'new_password': new_admin_password,
@@ -409,3 +412,58 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=resumed), base_url='http://testserver') as b:
                         self.assertEqual((await b.post('/auth/login', json={'username': 'Second_User', 'password': user_credential})).status_code, 200)
                         self.assertEqual((await b.get('/conversations')).json()['conversations'], [])
+                        usage = (await b.get('/usage')).json()
+                        self.assertEqual(usage['used_today'], 28)
+                        self.assertEqual(usage['rows'][0]['requests'], 2)
+
+    async def check_admin_controls(self, admin, user, user_id, password):
+        from datetime import date, timedelta
+
+        account = f'/admin/accounts/{user_id}'
+        price = dict(provider='deepseek', model='my-model', input_price=2, output_price=8)
+        self.assertEqual((await user.get('/music/playlists')).json()['playlists'], [])
+        selection = (await user.put('/tools', json={'enabled': ['calculate']})).json()
+        self.assertEqual([tool['name'] for tool in selection['tools'] if tool['enabled']], ['calculate'])
+        self.assertTrue(all(tool['enabled'] for tool in (await admin.get('/tools')).json()['tools']))
+        for resp in (await user.get('/admin/overview'), await user.get('/usage?account_id=0'),
+                     await user.patch(account, json={'daily_limit': 1}), await user.put('/admin/prices', json=price)):
+            self.assertEqual(resp.status_code, 403, resp.text)
+        report = (await user.get('/usage?days=1')).json()
+        self.assertEqual(report['used_today'], 14)
+        self.assertEqual(report['rows'][0]['model'], 'my-model')
+        self.assertIsNone(report['rows'][0]['cost'])
+        with patch('app.database.usage.today', return_value=date.fromisoformat(report['today']) + timedelta(days=1)):
+            self.assertEqual((await user.get('/usage?days=1')).json()['rows'], [])
+            tomorrow = (await user.get('/usage?days=2')).json()
+            self.assertEqual(tomorrow['used_today'], 0)
+            self.assertEqual(tomorrow['rows'], report['rows'])
+        self.assertEqual((await admin.get('/usage?account_id=0')).json()['used_today'], 28)
+        for invalid in ({'model': 'unknown'}, {'input_price': -1}, {'input_price': 0.0000001}, {'output_price': None}):
+            self.assertEqual((await admin.put('/admin/prices', json={**price, **invalid})).status_code, 422)
+        for invalid in ({}, {'enabled': None}, {'daily_limit': False}, {'daily_limit': 0}, {'role': 'admin'}):
+            self.assertEqual((await admin.patch(account, json=invalid)).status_code, 422)
+        self.assertEqual((await admin.put('/admin/prices', json=price)).json(), price)
+        report = (await admin.get(f'/usage?account_id={user_id}')).json()
+        self.assertAlmostEqual(report['rows'][0]['cost'], 0.000052)
+        overview = (await admin.get('/admin/overview')).json()
+        self.assertIn(price, overview['prices'])
+        cleared = {**price, 'input_price': None, 'output_price': None}
+        self.assertEqual((await admin.put('/admin/prices', json=cleared)).json(), cleared)
+        self.assertIsNone((await user.get('/usage')).json()['rows'][0]['cost'])
+        self.assertEqual(overview['running'], 0)
+        owner = next(row for row in overview['accounts'] if row['role'] == 'admin')
+        forbidden = await admin.patch(f"/admin/accounts/{owner['id']}", json={'enabled': False})
+        self.assertEqual(forbidden.status_code, 403)
+        self.assertEqual((await admin.patch(account, json={'daily_limit': 14})).json()['used_today'], 14)
+        turn = {'user_input': 'new message'}
+        denied = await user.post('/chat/stream', json=turn)
+        self.assertEqual(denied.status_code, 429, denied.text)
+        self.assertIn('额度', denied.json()['detail']['message'])
+        self.assertFalse((await admin.patch(account, json={'enabled': False})).json()['enabled'])
+        self.assertEqual((await user.get('/usage')).status_code, 401)
+        credentials = {'username': 'Second_User', 'password': password}
+        self.assertEqual((await user.post('/auth/login', json=credentials)).status_code, 403)
+        self.assertEqual((await admin.patch(account, json={'enabled': True})).json()['daily_limit'], 14)
+        self.assertEqual((await user.post('/auth/login', json=credentials)).status_code, 200)
+        self.assertIsNone((await admin.patch(account, json={'daily_limit': None})).json()['daily_limit'])
+        self.assertEqual((await user.post('/chat/stream', json=turn)).status_code, 200)

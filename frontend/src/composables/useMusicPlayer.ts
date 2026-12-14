@@ -12,6 +12,7 @@ interface AudioLike {
     play(): Promise<void> | void;
     pause(): void;
     load?(): void;
+    removeAttribute?(name: string): void;
     addEventListener(type: string, listener: () => void): void;
 }
 
@@ -19,6 +20,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
     const queue = ref<MusicTrack[]>([]);
     const currentIndex = ref(-1);
     const playlistTitle = ref('');
+    const playlistRequest = ref<MusicTrack | null>(null);
     const playing = ref(false);
     const loading = ref(false);
     const currentTime = ref(0);
@@ -107,29 +109,36 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         audio.preload = 'metadata';
         audio.volume = volume.value;
         audio.muted = muted.value;
-        audio.addEventListener('loadedmetadata', () => {
+        const element = audio;
+        // 账号退出或清空队列后，旧音频发出的异步事件不能改变新播放器状态。
+        function listen(type: string, handler: () => void) {
+            element.addEventListener(type, () => {
+                if (audio === element) handler();
+            });
+        }
+        listen('loadedmetadata', () => {
             if (!audio) return;
             const d = audio.duration;
             if (Number.isFinite(d) && d > 0) duration.value = d;
             loading.value = false;
         });
-        audio.addEventListener('timeupdate', () => {
+        listen('timeupdate', () => {
             if (!audio) return;
             if (Number.isFinite(audio.currentTime)) currentTime.value = audio.currentTime;
             if (Number.isFinite(audio.duration) && audio.duration > 0) duration.value = audio.duration;
         });
-        audio.addEventListener('play', () => {
+        listen('play', () => {
             playing.value = true;
             loading.value = false;
             notice.value = '';
         });
-        audio.addEventListener('pause', () => {
+        listen('pause', () => {
             playing.value = false;
         });
-        audio.addEventListener('ended', () => {
+        listen('ended', () => {
             handleEnded();
         });
-        audio.addEventListener('error', () => {
+        listen('error', () => {
             loading.value = false;
             playing.value = false;
             if (currentTrack.value) {
@@ -150,7 +159,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
                     const name = (error as {name?: string})?.name || '';
                     if (name === 'AbortError') return;
                     if (name === 'NotAllowedError') {
-                        notice.value = '浏览器限制了自动播放，点击卡片上的播放按钮即可开始';
+                        notice.value = '浏览器限制了自动播放，点击播放按钮即可开始';
                     } else {
                         notice.value = '播放启动失败，请重试';
                     }
@@ -217,7 +226,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
             const targetIndex = unique.findIndex(item => item.id === track.id);
             queue.value = targetIndex >= 0 ? unique : [...unique, track];
             currentIndex.value = targetIndex >= 0 ? targetIndex : queue.value.length - 1;
-            if (title) playlistTitle.value = title;
+            playlistTitle.value = title;
             loadCurrentTrack(true);
             return;
         }
@@ -240,6 +249,20 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         if (currentIndex.value === -1 && queue.value.length > 0) {
             currentIndex.value = 0;
             loadCurrentTrack(false);
+        }
+    }
+
+    function removeFromQueue(index: number) {
+        if (index < 0 || index >= queue.value.length) return;
+        if (queue.value.length === 1) {
+            clearQueue();
+            return;
+        }
+        queue.value.splice(index, 1);
+        if (index < currentIndex.value) currentIndex.value--;
+        else if (index === currentIndex.value) {
+            currentIndex.value %= queue.value.length;
+            loadCurrentTrack(playing.value || loading.value);
         }
     }
 
@@ -412,11 +435,15 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         }
     }
 
-    function reset() {
+    function clearQueue() {
         loadGeneration++;
         if (audio) {
-            audio.pause();
-            audio.src = '';
+            const element = audio;
+            audio = null;
+            element.pause();
+            if (element.removeAttribute) element.removeAttribute('src');
+            else element.src = '';
+            element.load?.();
         }
         queue.value = [];
         currentIndex.value = -1;
@@ -429,6 +456,14 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         pinnedCardId.value = '';
     }
 
+    function reset() {
+        clearQueue();
+        playlistRequest.value = null;
+        volume.value = 0.85;
+        muted.value = false;
+        mode.value = 'list';
+    }
+
     return {
         queue,
         currentIndex,
@@ -436,6 +471,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         getMusicState,
         activeCardId,
         playlistTitle,
+        playlistRequest,
         playing,
         loading,
         currentTime,
@@ -451,6 +487,8 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         isCardTrackCurrent,
         playTrack,
         enqueueTrack,
+        removeFromQueue,
+        clearQueue,
         loadPlaylist,
         togglePlay,
         pause,

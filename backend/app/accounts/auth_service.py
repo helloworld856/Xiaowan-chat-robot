@@ -24,6 +24,10 @@ class InvalidCredentials(Exception):
     pass
 
 
+class AccountDisabled(Exception):
+    pass
+
+
 class InvalidSession(Exception):
     pass
 
@@ -131,9 +135,11 @@ class AuthService:
     def __init__(self, credentials_path: Path | None = None, clock: Callable[[], float] = time.monotonic,
                  *, account_store: AccountStore | None = None, config: AuthConfig | None = None,
                  delete_account: Callable[[Account], None] | None = None,
+                 login_allowed: Callable[[int], bool] | None = None,
                  restore_user: Callable[[User], None] | None = None):
         self.account_store = account_store if account_store is not None else LocalAccountStore(credentials_path)
         self._delete_account = delete_account
+        self._login_allowed = login_allowed
         self._restore_user = restore_user
         self.config = config if config is not None else AuthConfig()
         self.clock = clock
@@ -169,6 +175,11 @@ class AuthService:
         with self._session_lock:
             self._sessions = {key: session for key, session in self._sessions.items() if session.user.id != user_id}
 
+    def revoke_sessions(self, user_id: int, username: str) -> None:
+        # 等待已经读到旧账号状态的并发登录完成，连同其新令牌一起撤销。
+        with self._account_lock(username.lower()):
+            self._revoke_user_sessions(user_id)
+
     def register(self, username: str, password: str, client: str) -> User:
         if re.fullmatch(USERNAME_PATTERN, username) is None:
             raise ValueError('用户名须为 3–32 位字母、数字或下划线')
@@ -194,6 +205,8 @@ class AuthService:
                 valid = _verify_password(password, account.password_hash if account else None)
                 if account is None or not valid:
                     raise InvalidCredentials()
+                if self._login_allowed is not None and not self._login_allowed(account.user.id):
+                    raise AccountDisabled()
                 if self._restore_user is not None:
                     self._restore_user(account.user)
                 token = secrets.token_urlsafe(32)

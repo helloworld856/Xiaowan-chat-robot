@@ -4,6 +4,9 @@ import AccountMenu from './components/AccountMenu.vue';
 import AppDialogs from './components/AppDialogs.vue';
 import AuthScreen from './components/AuthScreen.vue';
 import ChatWorkspace from './components/ChatWorkspace.vue';
+import MusicCenter from './components/MusicCenter.vue';
+import ToolCenter from './components/ToolCenter.vue';
+import UsageCenter from './components/UsageCenter.vue';
 import ProfileDialog from './components/ProfileDialog.vue';
 import SettingsDialog from './components/SettingsDialog.vue';
 import {useMusicPlayer} from './composables/useMusicPlayer.ts';
@@ -15,6 +18,9 @@ import type {PersonaInfo} from './ts/global_config.ts';
 import type {Preferences} from './ts/preferences.ts';
 
 const menu = ref<InstanceType<typeof AccountMenu> | null>(null);
+const musicCenter = ref<InstanceType<typeof MusicCenter> | null>(null);
+const toolCenter = ref<InstanceType<typeof ToolCenter> | null>(null);
+const usageCenter = ref<InstanceType<typeof UsageCenter> | null>(null);
 const dialogs = ref<InstanceType<typeof AppDialogs> | null>(null);
 const authScreen = ref<InstanceType<typeof AuthScreen> | null>(null);
 const chat = ref<InstanceType<typeof ChatWorkspace> | null>(null);
@@ -92,6 +98,9 @@ function resetAccount() {
     profileDialog.value?.reset();
     settings.value?.reset();
     chat.value?.reset();
+    musicCenter.value?.reset();
+    toolCenter.value?.reset();
+    usageCenter.value?.reset();
     musicPlayer.reset();
     profile.value = null;
     persona.value = null;
@@ -111,8 +120,15 @@ function resetAccount() {
         :hidden="!user || sessionHidden" :inert="!ready || sessionHidden || !user">
         <ChatWorkspace ref="chat" :ready="ready" :shortcut="preferences.send_shortcut" :profile="profile"
             :persona="persona" :clearing-history="clearingHistory" :show-alert="showAlert"
-            :confirm-action="confirmAction" @busy-change="chatBusy = $event" />
-        <AccountMenu ref="menu" :display-name="profile?.nickname ?? user?.username ?? ''" :logout-busy="sessionBusy" :logging-out="loggingOut"
+            :confirm-action="confirmAction" @busy-change="chatBusy = $event">
+            <template #music>
+                <MusicCenter ref="musicCenter" :show-alert="showAlert" :confirm-action="confirmAction" />
+            </template>
+        </ChatWorkspace>
+        <ToolCenter ref="toolCenter" :show-alert="showAlert" />
+        <UsageCenter ref="usageCenter" :is-admin="isAdmin" :show-alert="showAlert" :confirm-action="confirmAction" />
+        <AccountMenu ref="menu" :is-admin="isAdmin" :display-name="profile?.nickname ?? user?.username ?? ''" :logout-busy="sessionBusy" :logging-out="loggingOut"
+            @music="musicCenter?.open()" @tools="toolCenter?.open()" @usage="usageCenter?.open('usage')" @admin="usageCenter?.open('admin')"
             @profile="profileDialog?.open()" @settings="settings?.open()" @logout="session.logout()" />
         <ProfileDialog ref="profileDialog" :is-admin="isAdmin" :show-alert="showAlert" :confirm-action="confirmAction"
             @profile-change="profile = $event" @close="user && menu?.focus()" />

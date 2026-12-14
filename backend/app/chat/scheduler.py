@@ -17,6 +17,7 @@ from app.accounts.models import User
 from app.chat.errors import ChatNotStarted
 from app.chat.memory import ConversationMemory, ConversationNotFound
 from app.chat.progress import ChatCancelled, chat_cancel_context, check_cancelled
+from app.chat.usage import UsageMeter
 from app.chat.workflow import DEFAULT_COMPRESSION_TOKENS, run_agent_turn
 from app.llm.personal_models import PersonalModelStore
 from app.llm.runtime import AdminModelRuntime
@@ -76,6 +77,7 @@ class AccountChat:
 class ChatSessions:
     def __init__(self, connection, *, personal_models: PersonalModelStore | None = None,
                  admin_model: AdminModelRuntime | None = None,
+                 usage_store=None,
                  compression_tokens: int = DEFAULT_COMPRESSION_TOKENS,
                  runner: Callable | None = None,
                  max_running=4, max_waiting=8, wait_timeout=2.0,
@@ -87,6 +89,9 @@ class ChatSessions:
         self._connection = connection
         self._personal_models = personal_models
         self._admin_model = admin_model
+        self._usage_store = usage_store
+        self._started_at = monotonic()
+        self._max_running = max_running
         self._compression_tokens = compression_tokens
         self._runner = runner or run_agent_turn
         self._users: OrderedDict[int, AccountChat] = OrderedDict()
@@ -100,6 +105,16 @@ class ChatSessions:
         self._wait_timeout = wait_timeout
         self._waiting = 0
         self._closing = False
+
+    def status(self) -> dict:
+        # 在事件循环中取快照，与排队和任务释放使用相同的线程。
+        return {
+            'uptime_seconds': int(monotonic() - self._started_at),
+            'running': sum(entry.worker is not None for entry in self._users.values()),
+            'waiting': self._waiting,
+            'capacity': self._max_running,
+            'queue_capacity': self._max_waiting,
+        }
 
     @staticmethod
     def _reject(status: int, message: str):
@@ -465,17 +480,20 @@ class ChatSessions:
             queue.put_nowait(None)
             self._release(user.id, entry, handle)
 
-    def _snapshot_agents(self):
+    def _snapshot_agents(self, on_select=None):
         snapshot = self._admin_model.snapshot() if self._admin_model is not None else None
         if snapshot is None:
             raise ChatNotStarted(503, '聊天模型尚未就绪，请稍后重试')
+        if on_select is not None:
+            on_select(snapshot[0])
         return snapshot[1]
 
-    def _agents_for(self, user: User, scope: ExitStack):
+    def _agents_for(self, user: User, scope: ExitStack, meter: UsageMeter | None = None):
+        options = {'on_select': meter.select} if meter is not None else {}
         if user.role == 'admin':
-            return self._snapshot_agents()
+            return self._snapshot_agents(**options)
         try:
-            agents = self._personal_models.agents_for(user.id, scope=scope) if self._personal_models else None
+            agents = self._personal_models.agents_for(user.id, scope=scope, **options) if self._personal_models else None
         except ValueError:
             agents = None
         except Exception as error:
@@ -508,6 +526,7 @@ class ChatSessions:
         *,
         agents,
         memory: ConversationMemory | None,
+        meter: UsageMeter | None = None,
         emit: Callable[[str, dict], None] | None = None,
         before_commit: Callable[[], None] | None = None,
     ) -> dict:
@@ -521,6 +540,7 @@ class ChatSessions:
                 emit=emit,
                 before_commit=before_commit,
                 compression_tokens=self._compression_tokens,
+                **({'meter': meter} if meter is not None else {}),
             )
         except ConversationNotFound:
             if memory is not None:
@@ -547,7 +567,10 @@ class ChatSessions:
             raise ChatNotStarted(404, '会话不存在或已删除')
         check_cancelled()
         with ExitStack() as scope:
-            agents = self._agents_for(user, scope)
+            meter = UsageMeter(self._usage_store, user.id) if self._usage_store is not None else None
+            if meter is not None:
+                meter.check_access()
+            agents = self._agents_for(user, scope, meter)
             check_cancelled()
             memory = (
                 self._get_or_load_memory(entry, user.id, conversation_id)
@@ -558,5 +581,5 @@ class ChatSessions:
             if on_ready is not None:
                 on_ready()
             return self._run_with_agents(
-                entry, user, text, agents=agents, memory=memory, emit=emit, before_commit=before_commit,
+                entry, user, text, agents=agents, memory=memory, meter=meter, emit=emit, before_commit=before_commit,
             )

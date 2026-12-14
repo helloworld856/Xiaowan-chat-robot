@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import {compileModule, mountComponent} from './vue-harness.mjs';
+import {compileModule, mountComponent, nextTick} from './vue-harness.mjs';
 
 const musicModule = compileModule(fs.readFileSync(new URL('../src/ts/music.ts', import.meta.url), 'utf8'));
 const playerModule = compileModule(
@@ -160,6 +160,207 @@ test('chat state follows manual card playback, stop and logout', () => {
     assert.deepEqual(player.getMusicState(), {queue_size: 2, current_track_id: b.id});
     player.reset();
     assert.deepEqual(player.getMusicState(), {queue_size: 0, current_track_id: null});
+});
+
+function mountCenter(t, requestJSON = () => assert.fail('unexpected request'), confirmAction = async () => '') {
+    const audio = createFakeAudio();
+    const player = createMusicPlayer(() => audio);
+    const imports = {
+        '../composables/useMusicPlayer.ts': {useMusicPlayer: () => player},
+        '../ts/music.ts': musicModule,
+        '../ts/dialogs.ts': compileModule(fs.readFileSync(new URL('../src/ts/dialogs.ts', import.meta.url), 'utf8')),
+        '../ts/api.ts': {requestJSON},
+    };
+    imports['../ts/playlists.ts'] = compileModule(
+        fs.readFileSync(new URL('../src/ts/playlists.ts', import.meta.url), 'utf8'), {
+            './api.ts': imports['../ts/api.ts'], './music.ts': musicModule,
+        },
+    );
+    const alerts = [];
+    const center = mountComponent(new URL('../src/components/MusicCenter.vue', import.meta.url), {
+        imports, props: {showAlert: text => alerts.push(text), confirmAction},
+    });
+    t.after(center.unmount);
+    const payload = parseMusicToolPayload(JSON.stringify({
+        _xiaowan_music: true, kind: 'playlist', playlist_title: '雨天',
+        tracks: [makeTrack('1111111111111111', '晴天'), makeTrack('2222222222222222', '稻香')],
+    }));
+    return {center, player, audio, imports, payload, alerts};
+}
+
+test('mini player follows the shared audio after the last music card unmounts', async t => {
+    const {center, player, audio, imports, payload} = mountCenter(t);
+    const card = mountComponent(new URL('../src/components/MusicCard.vue', import.meta.url), {imports, props: {payload}});
+    player.applyMusicAction({action: 'load_playlist', tracks: payload.tracks});
+    card.unmount();
+    audio.emit('loadedmetadata');
+    await nextTick();
+    assert.match(center.element('music-mini').text, /晴天/);
+    center.act('music-toggle');
+    assert.equal(audio.paused, true);
+    center.act('music-next');
+    await nextTick();
+    assert.match(center.element('music-mini').text, /稻香/);
+    center.input('music-seek', '17');
+    assert.equal(audio.currentTime, 17);
+    center.act('music-prev');
+    assert.equal(player.currentTrack.value.title, '晴天');
+    center.act('music-queue');
+    await nextTick();
+    center.act('music-mode');
+    assert.equal(player.mode.value, 'single');
+    center.act('music-remove-0');
+    assert.equal(player.currentTrack.value.title, '稻香');
+    center.session.reset();
+    player.reset();
+    assert.equal(center.element('music-dialog').open, false);
+    assert.equal(audio.paused, true);
+    assert.equal(player.getMusicState().queue_size, 0);
+    assert.equal(player.mode.value, 'list');
+});
+
+test('queue edits preserve unrelated playback and discard late audio events after an account switch', () => {
+    const oldAudio = createFakeAudio();
+    const nextAudio = createFakeAudio();
+    const sources = [oldAudio, nextAudio];
+    const player = createMusicPlayer(() => sources.shift());
+    const a = makeTrack('1111111111111111', '晴天');
+    const b = makeTrack('2222222222222222', '稻香');
+    const c = makeTrack('3333333333333333', '夜曲');
+    player.applyMusicAction({action: 'load_playlist', tracks: [a, b, c]});
+    player.next();
+    player.seek(15);
+    player.removeFromQueue(0);
+    assert.equal(player.currentTrack.value.id, b.id);
+    assert.equal(player.currentTime.value, 15);
+    player.pause();
+    player.removeFromQueue(0);
+    assert.equal(player.currentTrack.value.id, c.id);
+    assert.equal(player.playing.value, false);
+    player.reset();
+    player.applyMusicAction({action: 'load_playlist', tracks: [a, b]});
+    oldAudio.emit('ended');
+    oldAudio.emit('error');
+    assert.equal(player.currentTrack.value.id, a.id);
+    assert.equal(player.playing.value, true);
+    assert.equal(player.notice.value, '');
+});
+
+test('save a queue, search and edit ordered tracks, play, then confirm deletion', async t => {
+    const calls = [];
+    let saved;
+    let approved = false;
+    const extra = makeTrack('3333333333333333', '夜曲');
+    const {center, player, payload, alerts} = mountCenter(t, async (path, options) => {
+        const body = options.body && JSON.parse(options.body);
+        calls.push({method: options.method, path, body});
+        if (path.startsWith('/music/tracks?')) return {tracks: [extra], total: 1};
+        if (options.method === 'DELETE') return {ok: true};
+        if (!body) return {playlists: saved ? [saved] : []};
+        const tracks = body.track_ids.map(id => [...payload.tracks, extra].find(item => item.id === id));
+        saved = {...body, id: 'day', revision: (saved?.revision ?? 0) + 1, tracks};
+        return {playlist: saved};
+    }, async () => approved ? '' : null);
+    player.loadPlaylist(payload.tracks, '雨天');
+    await nextTick();
+    center.act('music-queue');
+    await nextTick();
+    await center.act('music-save-queue');
+    await nextTick();
+    center.act('playlist-new');
+    await nextTick();
+    assert.equal(center.element('playlist-title').value, '雨天');
+    await center.act('playlist-save');
+    await nextTick();
+    assert.deepEqual(calls.at(-1), {method: 'POST', path: '/music/playlists',
+        body: {title: '雨天', track_ids: payload.tracks.map(track => track.id)}});
+    center.act('playlist-edit-day');
+    await nextTick();
+    center.input('playlist-title', '夜晚');
+    await center.act('playlist-library');
+    await nextTick();
+    center.act('playlist-add-0');
+    center.act('playlist-back');
+    await nextTick();
+    center.act('playlist-up-2');
+    await nextTick();
+    center.act('playlist-remove-0');
+    await nextTick();
+    await center.act('playlist-save');
+    await nextTick();
+    assert.deepEqual(calls.at(-1), {method: 'PUT', path: '/music/playlists/day',
+        body: {title: '夜晚', track_ids: [extra.id, payload.tracks[1].id], revision: 1}});
+    center.act('playlist-play-day');
+    assert.equal(player.currentTrack.value.stream_url, '/music/stream/' + extra.id);
+    assert.equal(player.playlistTitle.value, '夜晚');
+    await center.session.open();
+    await nextTick();
+    await center.act('playlist-delete-day');
+    assert.equal(calls.at(-1).path, '/music/playlists');
+    approved = true;
+    await center.act('playlist-delete-day');
+    assert.equal(calls.at(-1).path, '/music/playlists/day?revision=2');
+    assert.equal(player.currentTrack.value.id, extra.id);
+    assert.deepEqual(alerts, []);
+});
+
+test('adding from a card retains unavailable IDs and skips unavailable or unsafe audio on playback', async t => {
+    const missing = makeTrack('3333333333333333', '失效歌曲');
+    const saved = {id: 'day', revision: 1, title: '日常', track_ids: [missing.id],
+        tracks: [{...missing, stream_url: 'https://external.invalid/audio'}]};
+    const {center, player, imports, payload} = mountCenter(t, async (_, options) => {
+        if (!options.body) return {playlists: [saved]};
+        Object.assign(saved, JSON.parse(options.body), {tracks: [payload.tracks[0]], revision: 2});
+        return {playlist: saved};
+    });
+    const card = mountComponent(new URL('../src/components/MusicCard.vue', import.meta.url), {imports, props: {payload}});
+    t.after(card.unmount);
+    card.act('music-card-1-add-0');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(center.element('music-dialog').open);
+    assert.equal(player.currentTrack.value, null);
+    center.act('playlist-edit-day');
+    await nextTick();
+    assert.match(center.element('music-dialog').text, /已失效/);
+    await center.act('playlist-save');
+    await nextTick();
+    assert.deepEqual(saved.track_ids, [missing.id, payload.tracks[0].id]);
+    center.act('playlist-play-day');
+    assert.deepEqual(player.queue.value.map(track => track.id), [payload.tracks[0].id]);
+});
+
+test('logout prevents a delayed playlist response from reappearing', async t => {
+    let resolve;
+    const {center} = mountCenter(t, () => new Promise(r => { resolve = r; }));
+    const opening = center.session.open();
+    center.session.reset();
+    resolve({playlists: [{id: 'day', title: '旧账号', track_ids: [], tracks: [], revision: 1}]});
+    await opening;
+    await nextTick();
+    assert.equal(center.element('music-dialog').open, false);
+    assert.doesNotMatch(center.element('music-dialog').text, /旧账号/);
+});
+
+test('a failed playlist read offers retry and a failed save preserves the draft', async t => {
+    let offline = true;
+    const {center, alerts} = mountCenter(t, async (_, options) => {
+        if (offline) throw new Error('获取歌单失败');
+        if (options.method === 'POST') throw new Error('未能保存');
+        return {playlists: []};
+    });
+    await center.session.open();
+    await nextTick();
+    assert.doesNotMatch(center.element('music-dialog').text, /还没有歌单/);
+    offline = false;
+    await center.act('playlist-retry');
+    await nextTick();
+    center.act('playlist-new');
+    await nextTick();
+    center.input('playlist-title', '练习');
+    await center.act('playlist-save');
+    await nextTick();
+    assert.equal(center.element('playlist-title').value, '练习');
+    assert.deepEqual(alerts, ['获取歌单失败', '未能保存']);
 });
 
 test('prepending a history page cannot steal playback progress from a newer card', () => {

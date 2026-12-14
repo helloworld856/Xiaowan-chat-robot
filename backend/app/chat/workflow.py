@@ -11,6 +11,7 @@ from app.chat.memory import (
     derive_conversation_title,
 )
 from app.chat.progress import ChatCancelled, check_cancelled
+from app.chat.usage import UsageMeter
 from app.config.system_config import ChatConfig
 from app.llm.output_parser import (
     VisibleStreamFilter,
@@ -20,6 +21,7 @@ from app.llm.output_parser import (
 from app.llm.token_counter import count_tokens
 from app.logger.account_logging import logger
 from app.persona.loader import persona
+from app.tools.access import current_enabled
 from app.tools.music_tool import (
     apply_music_output,
     bind_music_turn_context,
@@ -218,6 +220,7 @@ def run_agent_turn(
     before_commit: Callable[[], None] | None = None,
     compression_tokens: int = DEFAULT_COMPRESSION_TOKENS,
     tools=None,
+    meter: UsageMeter | None = None,
 ) -> dict:
     check_cancelled()
     start_time = time()
@@ -227,10 +230,15 @@ def run_agent_turn(
     if memory is not None:
         memory.refresh_if_needed()
         if memory.has_older_history or _estimate_context_tokens(memory) > compression_tokens:
-            memory.compress_history(summary_model)
+            if meter is None:
+                memory.compress_history(summary_model)
+            else:
+                memory.compress_history(summary_model, meter=meter)
             check_cancelled()
 
     messages = _build_messages(cleaned_input, memory)
+    system_prompt = messages[0].content
+    enabled = None
     available_tools = CHAT_TOOLS if tools is None else tools
     tool_map = {tool.name: tool for tool in available_tools}
 
@@ -252,17 +260,23 @@ def run_agent_turn(
             emit('token', {'text': delta})
 
     def invoke_step(model, step_messages) -> tuple[object, str]:
+        if meter is not None:
+            meter.check_access()
         step_chunks: list[str] = []
         stream_filter = VisibleStreamFilter()
         if hasattr(model, 'stream'):
             accumulated = None
-            for chunk in model.stream(step_messages):
-                check_cancelled()
-                accumulated = chunk if accumulated is None else accumulated + chunk
-                delta = stream_filter.push(getattr(chunk, 'content', ''))
-                if delta:
-                    step_chunks.append(delta)
-                    append_text(delta)
+            try:
+                for chunk in model.stream(step_messages):
+                    accumulated = chunk if accumulated is None else accumulated + chunk
+                    check_cancelled()
+                    delta = stream_filter.push(getattr(chunk, 'content', ''))
+                    if delta:
+                        step_chunks.append(delta)
+                        append_text(delta)
+            finally:
+                if meter is not None and accumulated is not None:
+                    meter.record(step_messages, accumulated)
             tail = stream_filter.finish()
             if tail:
                 step_chunks.append(tail)
@@ -270,6 +284,8 @@ def run_agent_turn(
             return accumulated, ''.join(step_chunks)
 
         response = model.invoke(step_messages)
+        if meter is not None:
+            meter.record(step_messages, response)
         check_cancelled()
         ai_message = (
             response['messages'][-1]
@@ -285,6 +301,16 @@ def run_agent_turn(
     exhausted_tools = True
     for step in range(MAX_TOOL_ROUNDS):
         check_cancelled()
+        # 工具偏好在生成期间也可能改变。只为当前对话重新绑定，缓存的模型和连接保持不变。
+        latest = current_enabled()
+        if latest != enabled:
+            enabled = latest
+            selected = [tool for tool in available_tools if enabled is None or tool.name in enabled]
+            tool_map = {tool.name: tool for tool in selected}
+            base = getattr(agents[1], 'bound', agents[1])
+            agent_model = base.bind_tools(selected) if selected and hasattr(base, 'bind_tools') else base
+            allowed = '、'.join(tool_map) or '无'
+            messages[0] = SystemMessage(content=f'{system_prompt}\n\n当前允许使用的工具：{allowed}。请遵守当前权限。')
         ai_message, step_visible_text = invoke_step(agent_model, messages)
         if ai_message is not None:
             total_tokens += get_total_tokens(ai_message)
@@ -314,13 +340,13 @@ def run_agent_turn(
             parsed_valid_calls.append((call_id, tool_name, tool_args, args_valid))
 
         if music_ctx is None and any(
-            name in ('control_player', 'play_music', 'create_playlist')
+            name in tool_map and name in ('control_player', 'play_music', 'create_playlist')
             for _, name, _, _ in parsed_valid_calls
         ):
             music_ctx = extract_music_turn_context(_iter_completed_tool_outputs(memory))
         # 模型有时同时发出随机点播和切歌指令。有队列时只保留切歌，避免随机点播覆盖队列。
         if music_ctx and music_ctx.has_active_playlist and any(
-            name == 'control_player' and valid and args.get('action') in ('next', 'prev')
+            name in tool_map and name == 'control_player' and valid and args.get('action') in ('next', 'prev')
             for _, name, args, valid in parsed_valid_calls
         ):
             parsed_valid_calls = [
@@ -331,7 +357,7 @@ def run_agent_turn(
         # 当同一轮并行调用了立即播放的新曲目/歌单时，剔除冗余的切歌/停止/恢复指令，
         # 避免双重触发播放器控制并破坏纯音乐卡片直出早退。
         has_immediate_music_play = any(
-            args_valid and (
+            name in tool_map and args_valid and (
                 (name == 'play_music' and not bool(args.get('append')))
                 or (name == 'create_playlist' and args.get('autoplay', True) is not False)
             )
@@ -402,7 +428,10 @@ def run_agent_turn(
                 raw_output = parse_error
             else:
                 tool = tool_map.get(tool_name)
-                if tool is None:
+                if enabled is not None and tool_name not in enabled:
+                    status = 'error'
+                    raw_output = f'工具已停用，请勿再次调用 {tool_name}'
+                elif tool is None:
                     status = 'error'
                     raw_output = f'未找到工具：{tool_name}'
                 else:

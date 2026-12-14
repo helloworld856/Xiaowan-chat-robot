@@ -90,6 +90,7 @@ def create_model(model_merchant, api_key, model_name, temperature, max_tokens=No
                            http_async_client=httpx.AsyncClient(**http_options), openai_proxy='')
         return ChatOpenAI(
             model=model_name,
+            stream_usage=True,
             api_key=api_key,
             base_url=base_url,
             # 基础压缩由标准库支持，避免运行环境中可选 Brotli 解码器不兼容。

@@ -89,6 +89,9 @@ function onSeekInput(event: Event) {
                     <div class="music-title" :title="singleTrack.title">{{ singleTrack.title }}</div>
                     <div class="music-artist" :title="singleTrack.artist">{{ singleTrack.artist }}</div>
                 </div>
+                <button :id="`${cardUid}-add-0`" type="button" class="music-add" title="加入歌单"
+                    :aria-label="`将 ${singleTrack.title} 加入歌单`"
+                    @click.stop="player.playlistRequest.value = singleTrack">＋</button>
                 <button type="button" class="music-play-circle"
                     :aria-label="isPlayingTrack(singleTrack) ? `暂停 ${singleTrack.title}` : `播放 ${singleTrack.title}`"
                     @click="handlePlayOrToggle(singleTrack)">
@@ -119,7 +122,7 @@ function onSeekInput(event: Event) {
                 <button type="button" class="music-play-all-btn" @click="handlePlayAll">▶ 播放全部</button>
             </div>
             <div class="music-list">
-                <div v-for="track in payload.tracks" :key="track.id" class="music-row"
+                <div v-for="(track, index) in payload.tracks" :key="track.id" class="music-row"
                     :class="{'is-active': isCurrentTrack(track)}" @click="handlePlayOrToggle(track)">
                     <div class="music-cover music-cover-sm">
                         <img v-if="!brokenCovers.has(track.id)" :src="track.artwork_url"
@@ -130,6 +133,9 @@ function onSeekInput(event: Event) {
                         <div class="music-title" :title="track.title">{{ track.title }}</div>
                         <div class="music-artist" :title="track.artist">{{ track.artist }}</div>
                     </div>
+                    <button :id="`${cardUid}-add-${index}`" type="button" class="music-add" title="加入歌单"
+                        :aria-label="`将 ${track.title} 加入歌单`"
+                        @click.stop="player.playlistRequest.value = track">＋</button>
                     <button type="button" class="music-row-play"
                         :aria-label="isPlayingTrack(track) ? `暂停 ${track.title}` : `播放 ${track.title}`"
                         @click.stop="handlePlayOrToggle(track)">

@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.accounts.auth_service import (
     COOKIE_NAME,
+    AccountDisabled,
     AdminDeletionForbidden,
     InvalidCredentials,
     InvalidPassword,
@@ -109,6 +110,9 @@ def login(credentials: LoginRequest, request: Request):
     except InvalidCredentials:
         _auth_event(request, 'auth_login', reason='invalid_credentials')
         return JSONResponse({'detail': '用户名或密码错误'}, status_code=401)
+    except AccountDisabled:
+        _auth_event(request, 'auth_login', reason='account_disabled')
+        return JSONResponse({'detail': '账号已停用，请联系管理员'}, status_code=403)
     except LoginThrottled as error:
         _auth_event(request, 'auth_login', reason='rate_limited')
         return _throttled(error)

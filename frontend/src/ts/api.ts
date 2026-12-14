@@ -105,7 +105,7 @@ function normalizeTransportError(error: unknown): unknown {
     return error;
 }
 
-async function requestJSON<T>(
+export async function requestJSON<T>(
     path: string,
     options: RequestInit,
     fallback: string,

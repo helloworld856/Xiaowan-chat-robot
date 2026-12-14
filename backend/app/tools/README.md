@@ -2,7 +2,9 @@
 
 `*_spec.py` 中的规格描述模型可以调用什么工具、何时使用它，以及调用时要传哪些参数。工具的实际操作由同目录下的 Python 函数完成。
 
-现有示例见[天气规格](weather_tool/weather_spec.py)和[时间规格](time_tool/time_spec.py)。[注册表](registry.py)把规格和实现绑定成 `CHAT_TOOLS`，供回复代理使用。
+现有示例见[天气规格](weather_tool/weather_spec.py)、[时间规格](time_tool/time_spec.py)和[计算器规格](calculator_tool/calculator_spec.py)。[注册表](registry.py)把规格和实现绑定成 `CHAT_TOOLS`，供回复代理使用。
+
+注册新工具时，用 `_register(spec, handler, title, summary)` 同时提供工具管理界面的中文名称和简短说明。聊天时只向模型绑定账号已允许的工具，执行前再检查授权。某个工具直接调用另一个工具的实现时，需要先通过 [require_enabled](access.py) 检查目标工具的权限。
 
 ## 字段说明
 

@@ -13,7 +13,7 @@ from app.accounts.paths import UserDataPaths
 from app.accounts.preferences import UserPreferencesStore
 from app.accounts.profile import ProfileStore
 from app.accounts.repository import SQLAccountStore
-from app.api import chat, conversations, model, music, persona, settings, system
+from app.api import chat, conversations, model, music, persona, settings, system, tools, usage
 from app.api.auth import router as auth_router
 from app.api.auth_middleware import AuthenticationMiddleware
 from app.api.profile import router as profile_router
@@ -21,6 +21,7 @@ from app.chat.scheduler import ChatSessions
 from app.config.paths import SOFTWARE_NAME, VERSION
 from app.config.system_config import ChatConfig, SystemConfig, legacy_environment
 from app.database.schema import initialize_schema, reset_chat_history
+from app.database.usage import UsageStore
 from app.llm.admin_models import AdminModelStore, import_legacy_admin_model
 from app.llm.catalog import ModelCatalog
 from app.llm.legacy_settings import settings_store
@@ -42,6 +43,7 @@ def create_app(version: str, auth_service: AuthService | None = None,
     config = system_config or SystemConfig()
     app = FastAPI(title=SOFTWARE_NAME, version=version, lifespan=lifespan)
     app.state.system_config = config
+    app.state.user_data_paths = user_data_paths
     app.state.auth = auth_service or AuthService(config=config.auth)
     app.state.profile = profile_store if profile_store is not None else ProfileStore(
         config=config.profile, defaults=config.defaults,
@@ -148,11 +150,13 @@ def build_application(db, profile_store, legacy_root, *, chat_config: ChatConfig
                     finally:
                         close_account_logs(directories.paths)
 
-    auth = AuthService(account_store=accounts, config=config.auth,
+    usage_store = UsageStore(db.connection, directories.models.catalog)
+    auth = AuthService(account_store=accounts, config=config.auth, login_allowed=usage_store.login_allowed,
                        delete_account=partial(directories.delete_account, accounts), restore_user=directories.restore_user)
     application = create_app(VERSION, auth, profile_store,
                              lifespan=lifespan, user_data_paths=directories.paths, system_config=config)
     application.state.db = db
+    application.state.usage = usage_store
     application.state.preferences = directories.preferences
     application.state.personal_models = directories.models
     application.state.model_configuration = model_configuration
@@ -160,11 +164,12 @@ def build_application(db, profile_store, legacy_root, *, chat_config: ChatConfig
         db.connection,
         personal_models=directories.models,
         admin_model=admin_model,
+        usage_store=usage_store,
         compression_tokens=chat_config.history_compression_tokens,
         max_running=chat_config.concurrency,
         max_waiting=chat_config.queue_size,
         wait_timeout=chat_config.queue_timeout,
     )
-    for module in (persona, system, settings, chat, model, conversations, music):
+    for module in (persona, system, settings, chat, model, conversations, music, tools, usage):
         application.include_router(module.router)
     return application

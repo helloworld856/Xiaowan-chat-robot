@@ -8,6 +8,34 @@ const profile = {nickname: 'Saved nickname', avatar_url: '/avatars/system/fox.pn
 const persona = {BOT_NAME: '小晚', BOT_AVATAR: '/avatars/xiaowan.png', USER_AVATAR: '/avatars/system/cat.png'};
 const preferences = {theme: 'theme3', send_shortcut: 'ctrl_enter', chat_font_size: 'large'};
 
+test('account menu exposes personal features and reserves the console for admins', async t => {
+    const original = globalThis.document;
+    globalThis.document = {addEventListener() {}, removeEventListener() {}};
+    t.after(() => { globalThis.document = original; });
+    const actions = [];
+    const menu = mountComponent(new URL('../src/components/AccountMenu.vue', import.meta.url), {
+        props: {
+            displayName: 'member', logoutBusy: false, loggingOut: false, isAdmin: false,
+            onMusic: () => actions.push('music'), onTools: () => actions.push('tools'),
+            onUsage: () => actions.push('usage'), onAdmin: () => actions.push('admin')
+        }
+    });
+    try {
+        assert.doesNotMatch(menu.element('menu').text, /管理员控制台/);
+        for (const item of ['music', 'tools', 'usage', 'admin']) {
+            if (item === 'admin') menu.update({isAdmin: true});
+            menu.act('menuBtn');
+            await nextTick();
+            menu.act('menu-' + item);
+            await nextTick();
+            assert.equal(menu.element('menuBtn').props['aria-expanded'], false);
+        }
+        assert.deepEqual(actions, ['music', 'tools', 'usage', 'admin']);
+    } finally {
+        menu.unmount();
+    }
+});
+
 function startupHarness(t, loadPersona = async () => persona, savedPreferences = preferences) {
     const document = {documentElement: {className: 'theme0'}, title: ''};
     const originalDocument = globalThis.document;
@@ -36,6 +64,9 @@ function startupHarness(t, loadPersona = async () => persona, savedPreferences =
     const app = mountComponent(new URL('../src/App.vue', import.meta.url), {
         imports: {
             './components/AccountMenu.vue': {__esModule: true, default: component('test-menu', reset, props => props.displayName)},
+            './components/MusicCenter.vue': {__esModule: true, default: component('test-music', reset)},
+            './components/ToolCenter.vue': {__esModule: true, default: component('test-tools', reset)},
+            './components/UsageCenter.vue': {__esModule: true, default: component('test-usage', reset)},
             './components/AppDialogs.vue': {__esModule: true, default: component('test-alerts', () => ({
                 reset() {},
                 showAlert() {},

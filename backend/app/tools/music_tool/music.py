@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.logger.account_logging import log_event, logger
+from app.tools.access import require_enabled
 from .client import (
     LocalTrackRecord,
     TRACK_ID_PATTERN,
@@ -260,8 +261,10 @@ def play_music(query: str = '', track_id: str = '', append: bool = False) -> str
     recent_ids = ctx.recent_track_ids if ctx is not None else ()
     if ctx and ctx.has_active_playlist and not cleaned_id and not append:
         if cleaned_query.lower() in _NEXT_TERMS:
+            require_enabled('control_player')
             return control_player('next')
         if cleaned_query.lower() in _PREV_TERMS:
+            require_enabled('control_player')
             return control_player('prev')
 
     index = get_music_index()
@@ -351,6 +354,7 @@ def control_player(
         return '不支持的播放器控制动作。'
     ctx = _MUSIC_TURN_CONTEXT.get()
     if ctx is not None and action in ('next', 'prev') and not ctx.has_active_playlist:
+        require_enabled('play_music')
         return play_music(query='')
     return _music_payload(
         'control',
