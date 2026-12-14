@@ -1,23 +1,32 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import _imports  # noqa: F401
 from langchain_core.messages import AIMessageChunk
+from pydantic import ValidationError
 
+from app.accounts.models import User
 from app.api.auth_middleware import PAGE_CONTENT_SECURITY_POLICY
+from app.api.chat import ChatStreamRequest, chat_stream
 from app.api.music import router as music_router
 from app.application import create_app
 from app.chat import workflow
+from app.chat.scheduler import ChatSessions
 from app.tools.music_tool import (
+    bind_music_turn_context,
     control_player,
     create_playlist,
+    extract_music_turn_context,
     play_music,
     search_music,
 )
 from app.tools.music_tool.client import (
+    get_music_index,
     is_valid_track_id,
     lookup_track,
     scan_local_tracks,
@@ -85,6 +94,61 @@ class MusicToolTests(unittest.TestCase):
         self.assertNotIn('stream_url', jay_resp['tracks'][0])
         self.assertNotIn('artwork_url', jay_resp['tracks'][0])
 
+    def test_concurrent_search_playlist_and_id_lookups_share_one_directory_walk(self):
+        with patch.object(Path, 'rglob', autospec=True, side_effect=Path.rglob) as walk:
+            with ThreadPoolExecutor(max_workers=4) as workers:
+                results = list(workers.map(search_music, ['周杰伦'] * 4))
+            self.assertEqual([json.loads(raw)['total'] for raw in results], [2] * 4)
+            playlist = json.loads(create_playlist('精选', ['晴天', '稻香', 'Summer']))
+            for track in playlist['tracks']:
+                self.assertEqual(lookup_track(track['id']).title, track['title'])
+            self.assertEqual(walk.call_count, 1)
+
+    def test_index_refreshes_nested_edits_and_rechecks_cached_paths(self):
+        with (
+            patch('app.tools.music_tool.client.monotonic', return_value=0) as clock,
+            patch.object(Path, 'rglob', autospec=True, side_effect=Path.rglob) as walk,
+        ):
+            old = json.loads(search_music('Summer'))['tracks'][0]
+            album = self.music_dir / '久石让'
+            (album / 'Winter.mp3').write_bytes(b'new')
+            (album / 'Summer.wav').write_bytes(b'new')
+            self.assertEqual(lookup_track(old['id']).size_bytes, 3)
+            (album / 'Summer.wav').write_bytes(b'')
+            self.assertIsNone(lookup_track(old['id']))
+            self.assertEqual(walk.call_count, 1)
+            clock.return_value = 120
+            self.assertEqual(json.loads(search_music('Winter'))['tracks'][0]['title'], 'Winter')
+            (album / 'Spring.mp3').write_bytes(b'new')
+            get_music_index(refresh=True)
+            self.assertEqual(json.loads(search_music('Spring'))['tracks'][0]['title'], 'Spring')
+
+    def test_play_rejects_missing_or_stale_ids_without_playing_a_different_song(self):
+        old = json.loads(search_music('Summer'))['tracks'][0]
+        (self.music_dir / '久石让' / 'Summer.wav').write_bytes(b'')
+        for args in (
+            {'track_id': old['id']},
+            {'query': 'Summer'},
+            {'track_id': '0000000000000000', 'query': '晴天'},
+        ):
+            with self.subTest(args=args):
+                result = play_music(**args)
+                self.assertIn('未找到', result)
+                self.assertIn('重新选曲', result)
+                self.assertNotIn('player_command', result)
+
+    def test_index_rejects_cached_path_redirected_outside_library(self):
+        track = json.loads(search_music('Summer'))['tracks'][0]
+        real_resolve = Path.resolve
+
+        def redirected(path, *args, **kwargs):
+            if path.name == 'Summer.wav':
+                return self.music_dir.parent / 'outside.wav'
+            return real_resolve(path, *args, **kwargs)
+
+        with patch.object(Path, 'resolve', redirected), patch.object(Path, 'rglob', side_effect=AssertionError):
+            self.assertIsNone(lookup_track(track['id']))
+
     def test_play_music_by_query_track_id_and_random_fallback(self):
         played = json.loads(play_music(query='稻香'))
         self.assertEqual(played['kind'], 'play')
@@ -122,6 +186,71 @@ class MusicToolTests(unittest.TestCase):
         ctrl = json.loads(control_player('next'))
         self.assertEqual(ctrl['kind'], 'control')
         self.assertEqual(ctrl['player_command'], {'action': 'next'})
+
+    def test_legacy_enqueue_preserves_queue_navigation_and_deduplicates(self):
+        first = play_music('晴天')
+        duplicate = play_music('晴天', append=True)
+        queued = play_music('稻香', append=True)
+        self.assertFalse(extract_music_turn_context([first, duplicate]).has_active_playlist)
+        ctx = extract_music_turn_context([first, queued, control_player('stop')])
+        with bind_music_turn_context(ctx):
+            for action in ('next', 'prev'):
+                self.assertEqual(json.loads(control_player(action))['player_command'], {'action': action})
+            for query in ('下一首', '换一首', '再换一首'):
+                self.assertEqual(json.loads(play_music(query))['player_command'], {'action': 'next'})
+            self.assertEqual(json.loads(play_music('上一首'))['player_command'], {'action': 'prev'})
+
+    def test_chat_rejects_invalid_music_state(self):
+        for state in (
+            {'queue_size': -1, 'current_track_id': None},
+            {'queue_size': 1, 'current_track_id': '../file'},
+            {'queue_size': 0, 'current_track_id': '1234567890abcdef'},
+            {'queue_size': True, 'current_track_id': '1234567890abcdef'},
+        ):
+            with self.subTest(state=state), self.assertRaises(ValidationError):
+                ChatStreamRequest(user_input='下一首', music_state=state)
+
+    def test_long_playlist_preserves_full_card_and_valid_compact_model_history(self):
+        queries = [f'曲目{idx:02d}' for idx in range(20)]
+        album = self.music_dir / ('Album' * 14)
+        album.mkdir()
+        for name in queries:
+            (album / f'{name}.mp3').write_bytes(b'audio')
+        events = []
+        args = {'title': '长歌单', 'queries': queries}
+        model_inputs = []
+
+        class PlaylistModel:
+            def stream(self, messages):
+                model_inputs.append(list(messages))
+                if len(model_inputs) == 1:
+                    yield AIMessageChunk(content='', tool_calls=[
+                        {'id': 'list', 'name': 'create_playlist', 'args': args},
+                        {'id': 'pause', 'name': 'control_player', 'args': {'action': 'pause'}},
+                    ])
+                else:
+                    yield AIMessageChunk(content='')
+
+        result = workflow.run_agent_turn(
+            '建歌单然后暂停', None, (None, PlaylistModel()),
+            emit=lambda ev, data: events.append((ev, data)),
+        )
+        output = result['turn']['parts'][0]['output']
+        self.assertGreater(len(output), workflow.MAX_TOOL_DISPLAY_CHARS)
+        self.assertEqual(next(data['output'] for ev, data in events if ev == 'tool_end'), output)
+        card = json.loads(output)
+        self.assertEqual(len(card['tracks']), 20)
+        self.assertEqual(next(data for ev, data in events if ev == 'music_action')['tracks'], card['tracks'])
+        self.assertTrue(extract_music_turn_context([output]).has_active_playlist)
+        history = []
+        workflow._append_history_turn_messages(history, result['turn'])
+        for messages in (model_inputs[1], history):
+            content = next(m.content for m in messages if m.type == 'tool')
+            self.assertLessEqual(len(content), workflow.MAX_TOOL_CONTEXT_CHARS)
+            compact = json.loads(content)
+            self.assertNotIn('player_command', compact)
+            self.assertEqual([t['id'] for t in compact['tracks']], [t['id'] for t in card['tracks']])
+            self.assertTrue(compact['tracks'][-1]['title'].startswith('曲目19'))
 
     def test_workflow_emits_music_action_event_when_music_tool_succeeds(self):
         events = []
@@ -177,8 +306,6 @@ class MusicToolTests(unittest.TestCase):
         self.assertTrue(any(ev == 'music_action' and p.get('action') == 'play_track' for ev, p in play_events))
 
     def test_multi_turn_switch_avoids_repeats_and_preserves_music_history_for_model(self):
-        from types import SimpleNamespace
-
         seen_messages = []
 
         class RecordingStubModel:
@@ -192,6 +319,7 @@ class MusicToolTests(unittest.TestCase):
 
         fake_memory = SimpleNamespace(
             conversation_id=1,
+            token_counts={},
             abstract_cache='',
             history_cache=[],
             has_older_history=False,
@@ -239,8 +367,6 @@ class MusicToolTests(unittest.TestCase):
         self.assertTrue(any(getattr(m, 'type', '') == 'tool' and '"_xiaowan_music"' in m.content for m in second_turn_msgs))
 
     def test_parallel_control_player_and_play_music_deduplicates_and_single_track_library_reports_honestly(self):
-        from types import SimpleNamespace
-
         class StubModel:
             def __init__(self, turns):
                 self._turns = list(turns)
@@ -279,6 +405,7 @@ class MusicToolTests(unittest.TestCase):
         first_id = music_actions[0]['track']['id']
         fake_memory = SimpleNamespace(
             conversation_id=2,
+            token_counts={},
             abstract_cache='',
             history_cache=[result['turn']],
             has_older_history=False,
@@ -315,7 +442,6 @@ class MusicToolTests(unittest.TestCase):
             first_play = play_music('')
             first_payload = json.loads(first_play)
             self.assertEqual(first_payload['kind'], 'play')
-            from app.tools.music_tool import bind_music_turn_context, extract_music_turn_context
             ctx = extract_music_turn_context([first_play])
             with bind_music_turn_context(ctx):
                 second_switch = play_music('换一首')
@@ -337,6 +463,48 @@ class LocalMusicStreamApiTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self._patcher.stop()
         self._tmp.cleanup()
+
+    async def test_browser_queue_reaches_chat_worker_and_is_updated_by_this_turn_only(self):
+        (self.music_dir / 'second.mp3').write_bytes(b'audio')
+        pending = []
+
+        class Model:
+            def stream(self, _messages):
+                yield AIMessageChunk(content='', tool_calls=pending[:])
+                pending.clear()
+
+        sessions = ChatSessions(None, admin_model=SimpleNamespace(snapshot=lambda: (1, (None, Model()))))
+        self.addAsyncCleanup(sessions.drain)
+        state = SimpleNamespace(
+            chat=sessions,
+            system_config=SimpleNamespace(chat=SimpleNamespace(max_message_chars=8000)),
+        )
+        request = SimpleNamespace(
+            app=SimpleNamespace(state=state),
+            state=SimpleNamespace(user=User(1, 'test', 'admin')),
+        )
+
+        async def actions(queue_size, *, append=False, random_play=False):
+            if append:
+                pending.append({'id': 'append', 'name': 'play_music', 'args': {'query': 'second', 'append': True}})
+            pending.append({'id': 'next', 'name': 'control_player', 'args': {'action': 'next'}})
+            if random_play:
+                pending.append({'id': 'play', 'name': 'play_music', 'args': {}})
+            req = ChatStreamRequest(user_input='下一首', music_state={
+                'queue_size': queue_size, 'current_track_id': self.track.id,
+            })
+            response = await chat_stream(req, request)
+            return [
+                json.loads(event.split('data: ', 1)[1])
+                async for event in response.body_iterator if event.startswith('event: music_action')
+            ]
+
+        self.assertEqual(await actions(2), [{'action': 'next'}])
+        self.assertEqual(await actions(2, random_play=True), [{'action': 'next'}])
+        single, = await actions(1)
+        self.assertEqual(single['action'], 'play_track')
+        self.assertEqual(single['track']['title'], 'second')
+        self.assertEqual([c['action'] for c in await actions(1, append=True)], ['enqueue', 'next'])
 
     async def test_local_stream_enforces_auth_range_and_validation(self):
         import httpx
@@ -366,26 +534,25 @@ class LocalMusicStreamApiTests(unittest.IsolatedAsyncioTestCase):
             bad = await client.get('/music/stream/not-valid-hex')
             self.assertEqual(bad.status_code, 400)
 
-            # 不存在的 track_id 返回 404
-            missing = await client.get('/music/stream/0000000000000000')
-            self.assertEqual(missing.status_code, 404)
+            with patch.object(Path, 'rglob', autospec=True, side_effect=Path.rglob) as walk:
+                await self._assert_stream_and_artwork(client)
+                self.assertEqual(walk.call_count, 1)
 
-            # 完整读取返回 200
-            full = await client.get(f'/music/stream/{self.track.id}')
-            self.assertEqual(full.status_code, 200)
-            self.assertEqual(full.content, b'0123456789abcdef')
-            self.assertEqual(full.headers.get('accept-ranges'), 'bytes')
+    async def _assert_stream_and_artwork(self, client):
+        missing = await client.get('/music/stream/0000000000000000')
+        self.assertEqual(missing.status_code, 404)
 
-            # Range 读取返回 206
-            partial = await client.get(f'/music/stream/{self.track.id}', headers={'Range': 'bytes=2-5'})
-            self.assertEqual(partial.status_code, 206)
-            self.assertEqual(partial.content, b'2345')
-            self.assertEqual(partial.headers.get('content-range'), 'bytes 2-5/16')
+        full = await client.get(f'/music/stream/{self.track.id}')
+        self.assertEqual(full.status_code, 200)
+        self.assertEqual(full.content, b'0123456789abcdef')
+        self.assertEqual(full.headers.get('accept-ranges'), 'bytes')
 
-            # 本地专辑封面返回 200
-            art = await client.get(f'/music/artwork/{self.track.id}')
-            self.assertEqual(art.status_code, 200)
-            self.assertEqual(art.headers.get('content-type'), 'image/jpeg')
+        partial = await client.get(f'/music/stream/{self.track.id}', headers={'Range': 'bytes=2-5'})
+        self.assertEqual(partial.status_code, 206)
+        self.assertEqual(partial.content, b'2345')
+        self.assertEqual(partial.headers.get('content-range'), 'bytes 2-5/16')
 
-            # lookup_track 命中本地文件
-            self.assertIsNotNone(lookup_track(self.track.id))
+        art = await client.get(f'/music/artwork/{self.track.id}')
+        self.assertEqual(art.status_code, 200)
+        self.assertEqual(art.headers.get('content-type'), 'image/jpeg')
+        self.assertIsNotNone(lookup_track(self.track.id))

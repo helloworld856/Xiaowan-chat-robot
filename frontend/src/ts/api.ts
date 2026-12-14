@@ -1,6 +1,7 @@
 import type {
     ChatStreamEvent, Conversation, InputLimits, ModelInfo, PersonaInfo, Turn
 } from './global_config.ts';
+import type {MusicPlayerState} from './music.ts';
 import type {Preferences} from './preferences.ts';
 import {readSSEStream} from './sse.ts';
 
@@ -29,6 +30,7 @@ export function invalidateRequests(user?: AuthUser) {
 
 export interface ChatStreamOptions {
     turnId: string;
+    musicState?: MusicPlayerState;
     signal?: AbortSignal;
     onEvent: (event: ChatStreamEvent) => void;
 }
@@ -143,6 +145,7 @@ export async function chatStreamAPI(
         user_input: userInput,
         conversation_id: conversationId,
         turn_id: options.turnId,
+        music_state: options.musicState,
     };
     let response: Response;
     try {
@@ -177,8 +180,9 @@ export async function chatStreamAPI(
             } catch {
                 throw new Error('聊天响应流数据格式无效');
             }
-            if (terminalChatEvents.has(frame.event)) terminated = true;
+            terminated = terminalChatEvents.has(frame.event);
             options.onEvent({event: frame.event, data: parsed} as ChatStreamEvent);
+            return !terminated;
         });
     } catch (error) {
         if (generation !== requestGeneration) throw new CancelledRequestError();
@@ -187,8 +191,9 @@ export async function chatStreamAPI(
     }
 
     if (generation !== requestGeneration) throw new CancelledRequestError();
+    if (terminated) return;
     if (options.signal?.aborted) throw new UserCancelledChatError();
-    if (!terminated) throw new Error('聊天连接已中断，请稍后重试');
+    throw new Error('聊天连接已中断，请稍后重试');
 }
 
 export function cancelChatAPI(turnId?: string) {
@@ -204,8 +209,9 @@ export function listConversationsAPI() {
     }, '会话列表加载失败');
 }
 
-export function getConversationAPI(conversationId: number) {
-    return requestJSON<{conversation: Conversation; turns: Turn[]}>(`/conversations/${conversationId}`, {
+export function getConversationAPI(conversationId: number, beforeTurn?: number) {
+    const path = `/conversations/${conversationId}` + (beforeTurn === undefined ? '' : `?before_turn=${beforeTurn}`);
+    return requestJSON<{conversation: Conversation; turns: Turn[]; has_more: boolean}>(path, {
         method: 'GET', signal: AbortSignal.timeout(15000),
     }, '会话详情加载失败');
 }

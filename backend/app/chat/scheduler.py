@@ -4,19 +4,19 @@ import asyncio
 from collections import OrderedDict, deque
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from contextvars import copy_context
 from dataclasses import dataclass, field
 from functools import partial
 from threading import Event, Lock
-from time import perf_counter
+from time import monotonic, perf_counter
 from typing import Any
 from uuid import uuid4
 
 from app.accounts.models import User
 from app.chat.errors import ChatNotStarted
 from app.chat.memory import ConversationMemory, ConversationNotFound
-from app.chat.progress import ChatCancelled, chat_cancel_context
+from app.chat.progress import ChatCancelled, chat_cancel_context, check_cancelled
 from app.chat.workflow import DEFAULT_COMPRESSION_TOKENS, run_agent_turn
 from app.llm.personal_models import PersonalModelStore
 from app.llm.runtime import AdminModelRuntime
@@ -59,7 +59,11 @@ class AccountChat:
     worker: asyncio.Task | None = None
     cancelling_worker: bool = False
     turns: dict[str, TurnHandle] = field(default_factory=dict)
-    cancelled_turns: deque[str] = field(default_factory=lambda: deque(maxlen=16))
+    last_used: float = 0
+
+    @property
+    def busy(self) -> bool:
+        return self.maintenance or self.waiting or self.lock.locked() or self.worker is not None or bool(self.turns)
 
     def remember(self, memory: ConversationMemory) -> None:
         cid = memory.conversation_id
@@ -74,15 +78,22 @@ class ChatSessions:
                  admin_model: AdminModelRuntime | None = None,
                  compression_tokens: int = DEFAULT_COMPRESSION_TOKENS,
                  runner: Callable | None = None,
-                 max_running=4, max_waiting=8, wait_timeout=2.0):
+                 max_running=4, max_waiting=8, wait_timeout=2.0,
+                 max_cached_accounts: int = 128, idle_timeout: float = 1800):
         if max_running < 1 or max_waiting < 0 or not wait_timeout > 0:
             raise ValueError('invalid chat capacity')
+        if max_cached_accounts < 1 or not idle_timeout > 0:
+            raise ValueError('invalid account cache limits')
         self._connection = connection
         self._personal_models = personal_models
         self._admin_model = admin_model
         self._compression_tokens = compression_tokens
         self._runner = runner or run_agent_turn
-        self._users: dict[int, AccountChat] = {}
+        self._users: OrderedDict[int, AccountChat] = OrderedDict()
+        # 取消请求可能先于聊天到达，单独保留有限的轮次 ID，避免占住整份会话记忆。
+        self._cancelled: OrderedDict[int, tuple[float, deque[str]]] = OrderedDict()
+        self._max_cached_accounts = max_cached_accounts
+        self._idle_timeout = idle_timeout
         self._slots = asyncio.BoundedSemaphore(max_running)
         self._executor = ThreadPoolExecutor(max_workers=max_running, thread_name_prefix='xiaowan-chat')
         self._max_waiting = max_waiting
@@ -95,19 +106,46 @@ class ChatSessions:
         logger.info('chat admission rejected status=%d', status)
         raise ChatNotStarted(status, message)
 
+    def _prune(self) -> None:
+        # 仅在事件循环中维护顺序。全部繁忙时允许暂时超出容量，释放后立即回收。
+        cutoff = monotonic() - self._idle_timeout
+        for user_id, entry in list(self._users.items()):
+            if entry.busy:
+                continue
+            if len(self._users) <= self._max_cached_accounts and entry.last_used > cutoff:
+                break
+            del self._users[user_id]
+        while self._cancelled:
+            if next(iter(self._cancelled.values()))[0] > cutoff:
+                break
+            self._cancelled.popitem(last=False)
+
+    def _release(self, user_id: int, entry: AccountChat, handle: TurnHandle | None) -> None:
+        if handle is not None:
+            entry.turns.pop(handle.turn_id, None)
+        entry.cancelling_worker = False
+        entry.worker = None
+        self._slots.release()
+        entry.lock.release()
+        entry.last_used = monotonic()
+        self._users.move_to_end(user_id)
+        self._prune()
+
     @asynccontextmanager
     async def maintenance(self, user_id: int):
         if self._closing:
             raise ChatNotStarted(503, '聊天服务正在关闭，请稍后重试')
         entry = self._users.setdefault(user_id, AccountChat())
-        if entry.maintenance or entry.waiting or entry.lock.locked():
+        if entry.busy:
             raise ChatNotStarted(409, '该账号还有聊天请求正在处理，请稍后重试')
         entry.maintenance = True
+        self._prune()
         try:
             yield
         finally:
             # 丢弃缓存的会话记忆，后续请求从数据库重新读取。
             self._users.pop(user_id, None)
+            self._cancelled.pop(user_id, None)
 
     def sync_conversation_title(self, user_id: int, conversation_id: int, title: str) -> None:
         entry = self._users.get(user_id)
@@ -125,13 +163,18 @@ class ChatSessions:
     def cancel(self, user_id: int, turn_id: str | None = None) -> bool:
         if self._closing:
             return False
+        self._prune()
+        if turn_id is not None:
+            prior = self._cancelled.pop(user_id, None)
+            turns = prior[1] if prior is not None else deque(maxlen=16)
+            if turn_id not in turns:
+                turns.append(turn_id)
+            self._cancelled[user_id] = (monotonic(), turns)
+            if len(self._cancelled) > self._max_cached_accounts:
+                self._cancelled.popitem(last=False)
         entry = self._users.get(user_id)
         if entry is None:
-            if turn_id is None:
-                return False
-            entry = self._users.setdefault(user_id, AccountChat())
-        if turn_id is not None and turn_id not in entry.cancelled_turns:
-            entry.cancelled_turns.append(turn_id)
+            return False
 
         targets = ([entry.turns[turn_id]] if turn_id in entry.turns else []) if turn_id is not None else list(
             entry.turns.values()
@@ -159,8 +202,9 @@ class ChatSessions:
         user_id = user.id
         if self._closing:
             self._reject(503, '聊天服务正在关闭，请稍后重试')
+        self._prune()
         entry = self._users.get(user_id)
-        if turn_id and entry is not None and turn_id in entry.cancelled_turns:
+        if turn_id and user_id in self._cancelled and turn_id in self._cancelled[user_id][1]:
             raise ChatCancelled()
         if entry is not None and entry.maintenance:
             self._reject(503, '正在清理账号数据，请稍后重试')
@@ -170,16 +214,13 @@ class ChatSessions:
         if queued and self._waiting >= self._max_waiting:
             self._reject(503, '聊天请求过多，请稍后重试')
         if entry is None:
-            entry = self._users[user_id] = AccountChat()
+            entry = self._users[user_id] = AccountChat(last_used=monotonic())
 
         handle: TurnHandle | None = None
         effective_id = turn_id or (f'auto_{uuid4().hex[:12]}' if always_track_handle else None)
         if effective_id is not None:
             handle = TurnHandle(turn_id=effective_id, cancel_event=Event())
             entry.turns[effective_id] = handle
-            if turn_id and turn_id in entry.cancelled_turns:
-                entry.turns.pop(effective_id, None)
-                raise ChatCancelled()
 
         wait_budget = max(self._wait_timeout, 15.0) if entry.cancelling_worker else self._wait_timeout
         if queued:
@@ -194,6 +235,8 @@ class ChatSessions:
             nonlocal account_acquired, slot_acquired
             await entry.lock.acquire()
             account_acquired = True
+            if len(self._users) > self._max_cached_accounts:
+                self._prune()
             await self._slots.acquire()
             slot_acquired = True
 
@@ -234,6 +277,7 @@ class ChatSessions:
             if queued:
                 entry.waiting = False
                 self._waiting -= 1
+                self._prune()
 
         if self._closing:
             if handle is not None:
@@ -282,25 +326,7 @@ class ChatSessions:
         entry, handle, start = await self._admit(user, turn_id=turn_id, always_track_handle=True)
         assert handle is not None
         loop = asyncio.get_running_loop()
-        try:
-            if conversation_id is not None and conversation_id < 1:
-                raise ChatNotStarted(404, '会话不存在或已删除')
-            agents = self._agents_for(user)
-            memory = None
-            if conversation_id is not None:
-                memory = await loop.run_in_executor(
-                    self._executor, copy_context().run,
-                    self._get_or_load_memory, entry, user.id, conversation_id,
-                )
-            if handle.cancel_event.is_set():
-                raise ChatCancelled()
-        except BaseException:
-            entry.turns.pop(handle.turn_id, None)
-            entry.cancelling_worker = False
-            self._slots.release()
-            entry.lock.release()
-            raise
-
+        ready = loop.create_future()
         queue: asyncio.Queue[tuple[str, dict] | None] = asyncio.Queue()
 
         def emit(event: str, payload: dict) -> None:
@@ -309,8 +335,8 @@ class ChatSessions:
 
         work = asyncio.create_task(self._execute_stream(
             entry, user, text,
-            agents=agents,
-            memory=memory,
+            conversation_id=conversation_id,
+            ready=ready,
             handle=handle,
             queue=queue,
             emit=emit,
@@ -318,6 +344,13 @@ class ChatSessions:
         ))
         entry.worker = work
         work.add_done_callback(self._consume_error)
+        # 预加载完成后才能返回 SSE。请求断开只触发协作取消，线程退出前仍持有账号锁和执行位。
+        try:
+            await ready
+        except asyncio.CancelledError:
+            if not work.done() and handle.try_cancel():
+                entry.cancelling_worker = True
+            raise
 
         public_turn_id = turn_id or handle.turn_id
 
@@ -341,6 +374,8 @@ class ChatSessions:
         workers = [entry.worker for entry in self._users.values() if entry.worker is not None]
         await asyncio.gather(*(asyncio.shield(worker) for worker in workers), return_exceptions=True)
         self._executor.shutdown()
+        self._users.clear()
+        self._cancelled.clear()
 
     @staticmethod
     def _consume_error(task: asyncio.Task):
@@ -371,12 +406,7 @@ class ChatSessions:
                         return await loop.run_in_executor(self._executor, copy_context().run, runner)
                 return await loop.run_in_executor(self._executor, copy_context().run, runner)
         finally:
-            if handle is not None:
-                entry.turns.pop(handle.turn_id, None)
-            entry.cancelling_worker = False
-            entry.worker = None
-            self._slots.release()
-            entry.lock.release()
+            self._release(user.id, entry, handle)
 
     async def _execute_stream(
         self,
@@ -384,8 +414,8 @@ class ChatSessions:
         user: User,
         text: str,
         *,
-        agents,
-        memory: ConversationMemory | None,
+        conversation_id: int | None,
+        ready: asyncio.Future,
         handle: TurnHandle,
         queue: asyncio.Queue[tuple[str, dict] | None],
         emit: Callable[[str, dict], None],
@@ -393,10 +423,16 @@ class ChatSessions:
     ) -> None:
         cancel_event = handle.cancel_event
         loop = asyncio.get_running_loop()
+
+        def mark_ready():
+            if not ready.done():
+                ready.set_result(None)
+
         try:
             runner = partial(
-                self._run_with_agents, entry, user, text,
-                agents=agents, memory=memory, emit=emit,
+                self._run, entry, user, text,
+                conversation_id=conversation_id, emit=emit,
+                on_ready=partial(loop.call_soon_threadsafe, mark_ready),
                 before_commit=handle.enter_commit,
             )
             with chat_cancel_context(cancel_event), discard_logs_after(cancel_event):
@@ -413,23 +449,21 @@ class ChatSessions:
                     'turn': result['turn'],
                 },
             ))
-        except ChatCancelled:
-            queue.put_nowait(('cancelled', {}))
-        except ChatNotStarted as error:
-            queue.put_nowait(('error', {'message': str(error)}))
         except Exception as error:
-            if cancel_event.is_set():
+            if not ready.done():
+                ready.set_exception(ChatCancelled() if cancel_event.is_set() else error)
+            elif isinstance(error, ChatCancelled) or cancel_event.is_set():
                 queue.put_nowait(('cancelled', {}))
+            elif isinstance(error, ChatNotStarted):
+                queue.put_nowait(('error', {'message': str(error)}))
             else:
                 logger.error('chat stream failed: %s', type(error).__name__)
                 queue.put_nowait(('error', {'message': 'AI 处理失败，请稍后重试'}))
         finally:
+            if not ready.done():
+                ready.cancel()
             queue.put_nowait(None)
-            entry.turns.pop(handle.turn_id, None)
-            entry.cancelling_worker = False
-            entry.worker = None
-            self._slots.release()
-            entry.lock.release()
+            self._release(user.id, entry, handle)
 
     def _snapshot_agents(self):
         snapshot = self._admin_model.snapshot() if self._admin_model is not None else None
@@ -437,11 +471,11 @@ class ChatSessions:
             raise ChatNotStarted(503, '聊天模型尚未就绪，请稍后重试')
         return snapshot[1]
 
-    def _agents_for(self, user: User):
+    def _agents_for(self, user: User, scope: ExitStack):
         if user.role == 'admin':
             return self._snapshot_agents()
         try:
-            agents = self._personal_models.agents_for(user.id) if self._personal_models else None
+            agents = self._personal_models.agents_for(user.id, scope=scope) if self._personal_models else None
         except ValueError:
             agents = None
         except Exception as error:
@@ -506,13 +540,23 @@ class ChatSessions:
         *,
         conversation_id: int | None = None,
         emit: Callable[[str, dict], None] | None = None,
+        on_ready: Callable[[], None] | None = None,
+        before_commit: Callable[[], None] | None = None,
     ):
         if conversation_id is not None and conversation_id < 1:
             raise ChatNotStarted(404, '会话不存在或已删除')
-        agents = self._agents_for(user)
-        memory = (
-            self._get_or_load_memory(entry, user.id, conversation_id)
-            if conversation_id is not None
-            else None
-        )
-        return self._run_with_agents(entry, user, text, agents=agents, memory=memory, emit=emit)
+        check_cancelled()
+        with ExitStack() as scope:
+            agents = self._agents_for(user, scope)
+            check_cancelled()
+            memory = (
+                self._get_or_load_memory(entry, user.id, conversation_id)
+                if conversation_id is not None
+                else None
+            )
+            check_cancelled()
+            if on_ready is not None:
+                on_ready()
+            return self._run_with_agents(
+                entry, user, text, agents=agents, memory=memory, emit=emit, before_commit=before_commit,
+            )

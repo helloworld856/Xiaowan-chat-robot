@@ -1,7 +1,7 @@
 """多会话列表、详情、重命名、单会话删除与全量清空接口。"""
 import re
 
-from fastapi import APIRouter, HTTPException, Path, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -45,10 +45,13 @@ def get_conversations(request: Request):
 
 
 @router.get('/conversations/{conversation_id}')
-def get_single_conversation(request: Request, conversation_id: int = Path(ge=1)):
+def get_single_conversation(
+    request: Request, conversation_id: int = Path(ge=1),
+    before_turn: int | None = Query(default=None, ge=0, le=2_147_483_647),
+):
     try:
         detail = get_conversation_detail(
-            request.app.state.db.connection, request.state.user.id, conversation_id,
+            request.app.state.db.connection, request.state.user.id, conversation_id, before_turn=before_turn,
         )
     except Exception as error:
         logger.error('conversation read failed: %s', type(error).__name__)

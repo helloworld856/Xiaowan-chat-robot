@@ -90,6 +90,7 @@ class ModelConfigurationService:
 
     def close(self) -> None:
         self._validation_pool.shutdown(cancel_futures=True)
+        self.personal_models.close()
 
     def _validate_connection(self, client) -> None:
         if not self._validation_slots.acquire(blocking=False):

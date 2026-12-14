@@ -9,7 +9,8 @@
 - 左侧多会话管理：支持新建对话、按标题筛选、切换会话、重命名、删除单个会话及一键清空全部会话
 - 管理员和普通账号可分别配置自己的 DeepSeek、通义或自定义兼容模型
 - 支持默认白、三套彩色主题和晚风夜色深色主题，助手身份与系统提示词通过 `backend/app/persona/persona.json` 修改
-- 支持消息时间分隔条、单条复制、引用追问，以及生成中途停止并回填草稿
+- 支持消息时间分隔条、单条复制、引用追问。切换会话时分别保留草稿和引用，刷新页面或退出账号后清除
+- 支持搜索本地音乐、创建歌单和气泡内播放。聊天切歌跟随当前播放器队列，单曲时会尝试从曲库换一首
 - 加载失败或超时会显示提示；对话保存失败时仍显示回复并告知未保存
 
 ## 项目结构
@@ -92,11 +93,19 @@ npm --prefix frontend run build
 
 在“设置 → 偏好”中修改主题、聊天字号或发送快捷键后，点击“保存偏好”使修改生效。主题支持默认白、海阔天空、夏日海岸、樱雨绵绵和晚风夜色（深色）。聊天字号有小、标准、大三档，对历史消息和新消息都生效。偏好保存到当前账号的 `backend/user_data/<账号目录名>/preferences.json`，刷新、换浏览器和重启后都能恢复。旧偏好文件缺少主题字段时使用默认白，缺少字号字段时使用标准字号。
 
-`POST /chat/stream` 使用 Server-Sent Events（SSE）按序推送 `start`、`token`、`tool_start`、`tool_end` 与 `done`（或 `cancelled` / `error`）事件。新建会话时请求 `conversation_id: null`，首轮成功完成时自动创建会话并生成标题；中途点击停止调用 `POST /chat/cancel` 中止推理且不写入数据库。
+`POST /chat/stream` 使用 Server-Sent Events（SSE）推送 `start`、`token`、`tool_start`、`tool_end`，以及可选的 `music_action`。收到 `done`、`cancelled` 或 `error` 即结束本轮。新建会话时请求 `conversation_id: null`，首轮成功完成时自动创建会话并生成标题。可选的 `music_state` 仅包含队列长度 `queue_size` 和当前曲目编号 `current_track_id`（空队列为 `null`）。
 
-会话管理接口包括 `GET /conversations`（按更新时间降序返回最近 200 条会话）、`GET /conversations/{id}`（读取会话详情与完整轮次，包含文本块与工具调用卡片）、`PATCH /conversations/{id}`（重命名会话标题，1–100 字符）、`DELETE /conversations/{id}`（删除单条会话）和 `DELETE /conversations`（清空当前账号全部会话）。
+点击停止会调用 `POST /chat/cancel`。确认取消后恢复原文和引用，本轮不写入数据库。若已开始保存，页面继续等待本轮结果，避免将已保存的消息重复填入草稿。
+
+会话管理接口包括 `GET /conversations`（按更新时间降序返回最近 200 条会话）、`GET /conversations/{id}`（读取会话详情及最近 50 轮）、`PATCH /conversations/{id}`（重命名会话标题，1–100 字符）、`DELETE /conversations/{id}`（删除单条会话）和 `DELETE /conversations`（清空当前账号全部会话）。
+
+会话详情中的 `turns` 按时间正序返回，包含文本块与工具调用卡片。当 `has_more` 为 `true` 时，向上滚动或点击“加载更早的消息”即可继续查看。下一页的 `before_turn` 取当前最早一轮的 `turn_index`。例如 `GET /conversations/7?before_turn=100` 返回第 100 号轮次之前的最多 50 轮，不含第 100 号轮次。
 
 推理时每个会话最多向模型传入最近 256 轮未压缩对话原文与更早轮次的累计摘要。超过 `chat.history_compression_tokens` 或存在更早未压缩轮次时，系统按序每次最多将 32 轮早期对话合并进 `conversations.abstract` 并推进摘要游标，同时保留 `conversation_turns` 中的完整历史供界面查阅。
+
+历史 Token 数按轮估算并随会话缓存。账号聊天缓存默认最多保留 128 个账号，个人模型缓存默认最多保留 32 组。空闲 30 分钟后，在后续访问或请求结束时回收。正在使用的缓存会保留到请求完成，繁忙时允许临时超过上限。回收缓存不会删除数据库里的会话记录。
+
+本地音乐放在 `backend/music/`。搜索、点播、歌单、音频和封面共用曲库索引。根目录修改时间变化后，下次访问会刷新索引。子目录中的文件变动可能需要等待最多 30 秒。直接点播一首歌会替换当前队列，要求加入队列则保留已有歌曲并去重。
 
 检查命令为 `python -m unittest discover -s backend/tests -v`、`npm --prefix frontend test`、`npm --prefix frontend run typecheck` 和 `npm --prefix frontend run build`。CI 使用独立的 MySQL 8.4 容器运行数据库集成测试。本地运行数据库用例时，将 `XIAOWAN_TEST_MYSQL_PORT` 和 `XIAOWAN_TEST_MYSQL_PASSWORD` 指向 `127.0.0.1` 上的独立测试实例及其 `root` 密码。未配置端口时本地跳过这组用例。
 

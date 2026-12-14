@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.chat.errors import ChatNotStarted
 from app.chat.progress import ChatCancelled
 from app.logger.account_logging import logger
+from app.tools.music_tool import MusicPlayerState, bind_music_player_state
 
 TURN_ID_PATTERN = r'^[A-Za-z0-9_-]{1,64}$'
 
@@ -16,6 +17,7 @@ class ChatStreamRequest(BaseModel):
     user_input: str
     conversation_id: int | None = None
     turn_id: str | None = Field(default=None, pattern=TURN_ID_PATTERN)
+    music_state: MusicPlayerState | None = None
 
 
 class CancelChatRequest(BaseModel):
@@ -48,12 +50,14 @@ def _encode_sse(event: str, payload: dict) -> str:
 async def chat_stream(req: ChatStreamRequest, request: Request):
     try:
         _validate_user_input(request, req.user_input)
-        events = await request.app.state.chat.begin_stream(
-            request.state.user,
-            req.user_input,
-            conversation_id=req.conversation_id,
-            turn_id=req.turn_id,
-        )
+        # begin_stream 创建的任务会继承本次请求的上下文，并复制到模型工作线程。
+        with bind_music_player_state(req.music_state):
+            events = await request.app.state.chat.begin_stream(
+                request.state.user,
+                req.user_input,
+                conversation_id=req.conversation_id,
+                turn_id=req.turn_id,
+            )
     except ChatCancelled:
         raise HTTPException(499, detail={'code': 'CHAT_CANCELLED', 'message': '已停止本次回复'}) from None
     except ChatNotStarted as error:

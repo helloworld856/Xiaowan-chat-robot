@@ -9,7 +9,7 @@ from app.persona.loader import TEXT_COMPRESS_PERSONA, persona
 
 
 MAX_CONVERSATIONS_LIST = 200
-MAX_CONVERSATION_TURNS_READ = 2000
+TURN_PAGE_SIZE = 50
 HISTORY_CACHE_LIMIT = 256
 HISTORY_COMPRESSION_BATCH_SIZE = 32
 MAX_AUTO_TITLE_CHARS = 36
@@ -103,7 +103,9 @@ def list_conversations(connection, user_id: int, limit: int = MAX_CONVERSATIONS_
         return [_row_to_conversation(row) for row in cursor.fetchall()]
 
 
-def get_conversation_detail(connection, user_id: int, conversation_id: int) -> dict | None:
+def get_conversation_detail(
+    connection, user_id: int, conversation_id: int, *, before_turn: int | None = None,
+) -> dict | None:
     with connection() as db, db.cursor() as cursor:
         cursor.execute(
             'SELECT id, title, created_at, updated_at FROM conversations WHERE id = %s AND user_id = %s',
@@ -112,15 +114,21 @@ def get_conversation_detail(connection, user_id: int, conversation_id: int) -> d
         conv_row = cursor.fetchone()
         if conv_row is None:
             return None
-        cursor.execute(
+        query = (
             'SELECT turn_index, user, answer, parts, created_at FROM conversation_turns '
-            'WHERE conversation_id = %s AND user_id = %s ORDER BY turn_index ASC LIMIT %s',
-            (conversation_id, user_id, MAX_CONVERSATION_TURNS_READ),
+            'WHERE conversation_id = %s AND user_id = %s '
         )
-        turns = [_row_to_turn(row) for row in cursor.fetchall()]
+        params = [conversation_id, user_id]
+        if before_turn is not None:
+            query += 'AND turn_index < %s '
+            params.append(before_turn)
+        # 倒序多取一条判断是否还有更早的消息，避免翻页时新增消息造成重复。
+        cursor.execute(query + 'ORDER BY turn_index DESC LIMIT %s', (*params, TURN_PAGE_SIZE + 1))
+        rows = cursor.fetchall()
     return {
         'conversation': _row_to_conversation(conv_row),
-        'turns': turns,
+        'turns': [_row_to_turn(row) for row in reversed(rows[:TURN_PAGE_SIZE])],
+        'has_more': len(rows) > TURN_PAGE_SIZE,
     }
 
 
@@ -235,6 +243,8 @@ class ConversationMemory:
         self.abstract_cache = ''
         self.abstract_through_turn = -1
         self.history_cache: list[dict] = []
+        self.token_counts: dict[int, int] = {}
+        self.abstract_tokens: int | None = None
         self.has_older_history = False
         self._stale = True
         if _preload:
@@ -295,6 +305,8 @@ class ConversationMemory:
         self.created_at = int(row[3])
         self.updated_at = int(row[4])
         self.history_cache = history
+        self.token_counts.clear()
+        self.abstract_tokens = None
         self.has_older_history = has_older
         self._stale = False
 
@@ -348,7 +360,8 @@ class ConversationMemory:
         self.updated_at = now_ms
         self.history_cache.append(_cached_turn(turn))
         if len(self.history_cache) > HISTORY_CACHE_LIMIT:
-            del self.history_cache[0]
+            dropped = self.history_cache.pop(0)
+            self.token_counts.pop(dropped['turn_index'], None)
             self.has_older_history = True
         return True, self.conversation_dict()
 
@@ -421,7 +434,9 @@ class ConversationMemory:
             return
 
         self.abstract_cache = summary
+        self.abstract_tokens = None
         self.abstract_through_turn = cutoff
         self.history_cache = history
+        self.token_counts = {idx: count for idx, count in self.token_counts.items() if idx > cutoff}
         self.has_older_history = has_older_history
         log_event('history_compression', outcome='succeeded', rounds=count, through_round=cutoff)

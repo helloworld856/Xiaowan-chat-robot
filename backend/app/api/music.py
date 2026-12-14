@@ -53,12 +53,10 @@ async def stream_music(track_id: str, request: Request):
     if not is_valid_track_id(track_id):
         raise HTTPException(status_code=400, detail='曲目编号无效')
     record = await run_in_threadpool(lookup_track, track_id)
-    if record is None or not record.file_path.is_file():
+    if record is None:
         raise HTTPException(status_code=404, detail='未找到对应的本地音频文件')
 
-    file_size = record.file_path.stat().st_size
-    if file_size <= 0:
-        raise HTTPException(status_code=404, detail='音频文件为空')
+    file_size = record.size_bytes
 
     range_header = (request.headers.get('range') or '').strip()
     byte_range = _parse_range(range_header, file_size) if range_header else None
@@ -97,7 +95,7 @@ async def music_artwork(track_id: str):
     if not is_valid_track_id(track_id):
         raise HTTPException(status_code=400, detail='曲目编号无效')
     record = await run_in_threadpool(lookup_track, track_id)
-    if record is None or not record.file_path.is_file():
+    if record is None:
         raise HTTPException(status_code=404, detail='未找到对应的本地音频文件')
     extracted = await run_in_threadpool(extract_track_artwork, record.file_path)
     if extracted is None:

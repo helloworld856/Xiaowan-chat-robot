@@ -190,6 +190,62 @@ test('chatStreamAPI classifies pre-execution rejections and streams SSE frames',
     assert.equal(calls[0][1], '7');
 });
 
+test('chatStreamAPI includes the optional player snapshot only when supplied', async t => {
+    const payloads = [];
+    t.mock.method(globalThis, 'fetch', async (_url, options) => {
+        payloads.push(JSON.parse(options.body));
+        return new Response('event: cancelled\ndata: {}\n\n');
+    });
+    const options = {turnId: 't1', onEvent() {}};
+    await api.chatStreamAPI('消息', null, options);
+    const musicState = {queue_size: 3, current_track_id: 'track-7'};
+    await api.chatStreamAPI('下一首', 2, {...options, musicState});
+    assert.equal('music_state' in payloads[0], false);
+    assert.deepEqual(payloads[1].music_state, musicState);
+});
+
+test('the first terminal SSE frame ends the request even if the connection stays open', async t => {
+    for (const terminal of ['done', 'cancelled', 'error']) {
+        const received = [];
+        let cancelled = false;
+        const body = new ReadableStream({
+            start(controller) {
+                const payload = `event: ${terminal}\ndata: {}\n\nevent: token\ndata: {"text":"late"}\n\ndata: invalid\n\n`;
+                controller.enqueue(new TextEncoder().encode(payload));
+            },
+            cancel() {
+                cancelled = true;
+                return new Promise(() => {}); // Network cleanup must not delay the chat UI.
+            },
+        });
+        t.mock.method(globalThis, 'fetch', async () => new Response(body));
+        const pending = api.chatStreamAPI('消息', null, {
+            turnId: 't1', onEvent: frame => received.push(frame.event),
+        });
+        const result = await Promise.race([pending.then(() => 'finished'), new Promise(setImmediate)]);
+        assert.deepEqual(received, [terminal]);
+        assert.equal(result, 'finished');
+        assert.equal(cancelled, true);
+        assert.equal(body.locked, false);
+    }
+});
+
+test('chatStreamAPI reports a dropped stream without a terminal event', async t => {
+    t.mock.method(globalThis, 'fetch', async () => new Response('event: token\ndata: {"text":"hi"}\n\n'));
+    await assert.rejects(api.chatStreamAPI('消息', null, {turnId: 't1', onEvent() {}}), /中断/);
+});
+
+test('a late abort cannot change an already delivered terminal frame', async t => {
+    const controller = new AbortController();
+    t.mock.method(globalThis, 'fetch', async () => new Response('event: cancelled\ndata: {}\n\n'));
+    await api.chatStreamAPI('消息', null, {
+        turnId: 't1',
+        signal: controller.signal,
+        onEvent() { controller.abort(); },
+    });
+    assert.equal(controller.signal.aborted, true);
+});
+
 test('server validation 422 is non-retryable and missing personal model 403 is retryable', async t => {
     t.mock.method(globalThis, 'fetch', async () => new Response(
         JSON.stringify({detail: {code: 'CHAT_NOT_STARTED', message: '聊天消息最多 8000 个字符'}}),
@@ -219,12 +275,14 @@ test('conversation CRUD and clearHistoryAPI hit /conversations endpoints', async
     });
     await api.listConversationsAPI();
     await api.getConversationAPI(3);
+    await api.getConversationAPI(3, 25);
     await api.renameConversationAPI(3, '新名');
     await api.deleteConversationAPI(3);
     await api.clearHistoryAPI();
     assert.deepEqual(calls, [
         {url: 'http://local-test/conversations', method: 'GET', body: undefined},
         {url: 'http://local-test/conversations/3', method: 'GET', body: undefined},
+        {url: 'http://local-test/conversations/3?before_turn=25', method: 'GET', body: undefined},
         {url: 'http://local-test/conversations/3', method: 'PATCH', body: {title: '新名'}},
         {url: 'http://local-test/conversations/3', method: 'DELETE', body: undefined},
         {url: 'http://local-test/conversations', method: 'DELETE', body: undefined},

@@ -1,8 +1,13 @@
 """本地音乐目录扫描、元数据解析与安全路径索引。"""
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 import hashlib
 from pathlib import Path
 import re
+from stat import S_ISREG
+from threading import Lock
+from time import monotonic
+from types import MappingProxyType
 
 from app.config import paths
 
@@ -18,6 +23,7 @@ SUPPORTED_AUDIO_TYPES: dict[str, str] = {
 }
 TRACK_ID_PATTERN = re.compile(r'^[0-9a-f]{16}$')
 _ARTIST_TITLE_SPLIT = re.compile(r'\s+[-—–]\s+')
+INDEX_TTL_SECONDS = 30
 
 
 def is_valid_track_id(value: str) -> bool:
@@ -142,6 +148,72 @@ def _match_score(record: LocalTrackRecord, query: str) -> int:
     return 0
 
 
+@dataclass(frozen=True)
+class LocalMusicIndex:
+    root: Path
+    root_mtime_ns: int
+    expires_at: float
+    records: tuple[LocalTrackRecord, ...]
+    by_id: Mapping[str, LocalTrackRecord]
+
+    def matching_tracks(self, query: str) -> tuple[LocalTrackRecord, ...]:
+        cleaned = query.strip()
+        if not cleaned:
+            return self.records
+        scored = []
+        for record in self.records:
+            score = _match_score(record, cleaned)
+            if score > 0:
+                scored.append((score, record.title.lower(), record))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return tuple(item[2] for item in scored)
+
+    def lookup(self, track_id: str) -> LocalTrackRecord | None:
+        record = self.by_id.get(track_id)
+        if record is None:
+            return None
+        # 缓存建好后，文件或上级目录可能被删除、替换为符号链接或重定向到库外。
+        path = record.file_path
+        try:
+            resolved = path.resolve(strict=True)
+            if path.is_symlink() or resolved != path or not resolved.is_relative_to(self.root):
+                return None
+            info = path.stat()
+        except (OSError, RuntimeError):
+            return None
+        if not S_ISREG(info.st_mode) or info.st_size <= 0:
+            return None
+        return record if info.st_size == record.size_bytes else replace(record, size_bytes=info.st_size)
+
+
+_index_lock = Lock()
+_cached_index: LocalMusicIndex | None = None
+
+
+def get_music_index(music_dir: Path | None = None, *, refresh: bool = False) -> LocalMusicIndex:
+    """同一进程只保留当前曲库的只读快照。根目录变更立即刷新，子目录变更由 TTL 兜底。"""
+    global _cached_index
+    with _index_lock:
+        root = get_music_dir(music_dir)
+        try:
+            root = root.resolve(strict=True)
+            mtime_ns = root.stat().st_mtime_ns
+        except (OSError, RuntimeError):
+            _cached_index = None
+            return LocalMusicIndex(root, 0, 0, (), MappingProxyType({}))
+
+        cached = _cached_index
+        if (not refresh and cached is not None and cached.root == root
+                and cached.root_mtime_ns == mtime_ns and monotonic() < cached.expires_at):
+            return cached
+        records = tuple(scan_local_tracks(root))
+        _cached_index = LocalMusicIndex(
+            root, mtime_ns, monotonic() + INDEX_TTL_SECONDS, records,
+            MappingProxyType({record.id: record for record in records}),
+        )
+        return _cached_index
+
+
 def search_tracks(
     query: str = '',
     *,
@@ -149,35 +221,16 @@ def search_tracks(
     offset: int = 0,
     music_dir: Path | None = None,
 ) -> list[LocalTrackRecord]:
-    records = scan_local_tracks(music_dir)
-    if not records:
-        return []
+    records = get_music_index(music_dir).matching_tracks(query)
     start = max(offset, 0)
-    cleaned = query.strip()
-    if not cleaned:
-        return records[start:start + limit]
-
-    scored = []
-    for record in records:
-        score = _match_score(record, cleaned)
-        if score > 0:
-            scored.append((score, record.title.lower(), record))
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    return [item[2] for item in scored[start:start + limit]]
+    return list(records[start:start + limit])
 
 
 def count_matching_tracks(query: str = '', *, music_dir: Path | None = None) -> int:
-    records = scan_local_tracks(music_dir)
-    cleaned = query.strip()
-    if not cleaned:
-        return len(records)
-    return sum(1 for record in records if _match_score(record, cleaned) > 0)
+    return len(get_music_index(music_dir).matching_tracks(query))
 
 
 def lookup_track(track_id: str, *, music_dir: Path | None = None) -> LocalTrackRecord | None:
     if not is_valid_track_id(track_id):
         return None
-    for record in scan_local_tracks(music_dir):
-        if record.id == track_id:
-            return record
-    return None
+    return get_music_index(music_dir).lookup(track_id)

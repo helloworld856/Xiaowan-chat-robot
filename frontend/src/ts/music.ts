@@ -12,6 +12,11 @@ export type MusicPayloadKind = 'search' | 'play' | 'playlist' | 'control';
 
 export type PlayMode = 'list' | 'single' | 'shuffle';
 
+export interface MusicPlayerState {
+    queue_size: number;
+    current_track_id: string | null;
+}
+
 export type MusicPlayerCommand =
     | {action: 'play_track'; track: MusicTrack}
     | {action: 'enqueue'; track: MusicTrack}

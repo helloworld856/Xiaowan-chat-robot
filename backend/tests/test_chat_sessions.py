@@ -10,6 +10,7 @@ from app.accounts.models import User
 
 FIRST_USER = User(1, 'First', 'admin')
 SECOND_USER = User(2, 'Second', 'admin')
+PERSONAL_USER = User(3, 'Third', 'user')
 
 
 def parse_sse_frames(raw_text: str) -> list[tuple[str, dict]]:
@@ -57,6 +58,69 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 self.release.set()
                 await first
+
+    async def test_stream_preload_allows_cancellation_before_memory_or_runner(self):
+        from app.chat.progress import ChatCancelled
+
+        entered = threading.Event()
+        calls = []
+        loop_thread = threading.get_ident()
+
+        def load(user_id, *, scope):
+            calls.append((user_id, threading.get_ident()))
+            entered.set()
+            if threading.get_ident() != loop_thread:
+                self.release.wait(3)
+            return (object(), object())
+
+        self.sessions._personal_models = SimpleNamespace(agents_for=load)
+        self.sessions._get_or_load_memory = lambda *args: calls.append('memory')
+        self.sessions._runner = lambda *args, **kwargs: calls.append('runner')
+        task = asyncio.create_task(self.sessions.begin_stream(
+            PERSONAL_USER, 'cancel', conversation_id=7, turn_id='preload',
+        ))
+        try:
+            await self.wait_until_entered(entered)
+            self.assertNotEqual(calls[0][1], loop_thread)
+            self.assertTrue(self.sessions.cancel(PERSONAL_USER.id, 'preload'))
+        finally:
+            self.release.set()
+        with self.assertRaises(ChatCancelled):
+            await task
+        self.assertEqual(len(calls), 1)
+        async with self.sessions.maintenance(PERSONAL_USER.id):
+            pass
+
+    async def test_detached_stream_preload_keeps_account_locked_until_drained(self):
+        from app.chat.errors import ChatNotStarted
+
+        entered = threading.Event()
+        calls = []
+
+        def read_memory(*args):
+            entered.set()
+            self.release.wait(3)
+
+        self.sessions._get_or_load_memory = read_memory
+        self.sessions._runner = lambda *args, **kwargs: calls.append('runner')
+        with patch.object(self.sessions, '_snapshot_agents', return_value=(object(), object())):
+            task = asyncio.create_task(self.sessions.begin_stream(FIRST_USER, 'disconnect', conversation_id=7))
+            try:
+                await self.wait_until_entered(entered)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                with self.assertRaises(ChatNotStarted) as busy:
+                    async with self.sessions.maintenance(FIRST_USER.id):
+                        self.fail('preload is still using the account')
+                self.assertEqual(busy.exception.status_code, 409)
+                shutdown = asyncio.create_task(self.sessions.drain())
+                await asyncio.sleep(0)
+                self.assertFalse(shutdown.done())
+            finally:
+                self.release.set()
+            await shutdown
+        self.assertEqual(calls, [])
 
     async def test_cancellation_keeps_account_busy_until_worker_finishes(self):
         from app.chat.errors import ChatNotStarted
@@ -108,6 +172,85 @@ class ChatSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.sessions.send(SECOND_USER, 'other'), 'other')
             await self.sessions.send(FIRST_USER, 'after')
         self.assertEqual(seen_counts, [0, 0, 0])
+
+    async def test_idle_account_cache_reuses_recent_memory_then_expires(self):
+        from app.chat.scheduler import ChatSessions
+
+        sessions = ChatSessions(None, max_cached_accounts=2, idle_timeout=10)
+        self.addAsyncCleanup(sessions.drain)
+
+        def remember(entry, user, text):
+            prior = entry.memories.get(7)
+            entry.memories[7] = text
+            return prior
+
+        sessions._run = remember
+        with patch('app.chat.scheduler.monotonic', return_value=1) as now:
+            self.assertIsNone(await sessions.send(FIRST_USER, 'first'))
+            self.assertIsNone(await sessions.send(SECOND_USER, 'second'))
+            self.assertEqual(await sessions.send(FIRST_USER, 'recent'), 'first')
+            self.assertIsNone(await sessions.send(PERSONAL_USER, 'third'))
+            self.assertEqual(await sessions.send(FIRST_USER, 'last'), 'recent')
+            self.assertIsNone(await sessions.send(SECOND_USER, 'evicted'))
+            now.return_value = 11
+            self.assertIsNone(await sessions.send(FIRST_USER, 'expired'))
+            self.assertNotIn(SECOND_USER.id, sessions._users)
+
+    async def test_pressure_does_not_evict_running_waiting_or_maintenance_accounts(self):
+        from app.chat.errors import ChatNotStarted
+        from app.chat.progress import ChatCancelled
+        from app.chat.scheduler import ChatSessions
+
+        sessions = ChatSessions(None, max_running=1, max_cached_accounts=1, idle_timeout=10)
+        self.addAsyncCleanup(sessions.drain)
+        entered = threading.Event()
+
+        def run(entry, user, text):
+            entered.set()
+            self.release.wait(3)
+            return text
+
+        sessions._run = run
+        with patch('app.chat.scheduler.monotonic', return_value=1) as now:
+            first = asyncio.create_task(sessions.send(FIRST_USER, 'running'))
+            try:
+                await self.wait_until_entered(entered)
+                waiting = asyncio.create_task(sessions.send(SECOND_USER, 'waiting', turn_id='queued'))
+                await asyncio.sleep(0)
+                now.return_value = 100
+                async with sessions.maintenance(PERSONAL_USER.id):
+                    for uid in (FIRST_USER.id, SECOND_USER.id, PERSONAL_USER.id):
+                        with self.assertRaises(ChatNotStarted):
+                            async with sessions.maintenance(uid):
+                                self.fail('busy account must stay registered')
+                    self.assertTrue(sessions.cancel(SECOND_USER.id, 'queued'))
+                    with self.assertRaises(ChatCancelled):
+                        await waiting
+            finally:
+                self.release.set()
+                await first
+        self.assertLessEqual(len(sessions._users), 1)
+
+    async def test_early_cancel_survives_account_eviction_without_pinning_memories(self):
+        from app.chat.progress import ChatCancelled
+        from app.chat.scheduler import ChatSessions
+
+        sessions = ChatSessions(None, max_cached_accounts=1, idle_timeout=10)
+        self.addAsyncCleanup(sessions.drain)
+        sessions._run = lambda entry, user, text: text
+        with patch('app.chat.scheduler.monotonic', return_value=1) as now:
+            await sessions.send(FIRST_USER, 'first')
+            self.assertFalse(sessions.cancel(FIRST_USER.id, 'early'))
+            self.assertEqual(await sessions.send(SECOND_USER, 'second', turn_id='early'), 'second')
+            self.assertNotIn(FIRST_USER.id, sessions._users)
+            with self.assertRaises(ChatCancelled):
+                await sessions.send(FIRST_USER, 'must not run', turn_id='early')
+            now.return_value = 11
+            self.assertEqual(await sessions.send(FIRST_USER, 'new', turn_id='early'), 'new')
+            for user_id in range(5, 500):
+                sessions.cancel(user_id, 'unknown')
+            self.assertLessEqual(len(sessions._users), 1)
+            self.assertLessEqual(len(sessions._cancelled), 1)
 
     async def test_global_and_account_queue_limits(self):
         from app.chat.errors import ChatNotStarted

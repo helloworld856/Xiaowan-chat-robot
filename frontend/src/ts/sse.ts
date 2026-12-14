@@ -3,8 +3,11 @@ export interface SSEFrame {
     data: string;
 }
 
+// 返回 false 时停止读取，连同一分块中剩余的帧也不再分发。
+type FrameHandler = (frame: SSEFrame) => boolean | void;
+
 // 增量解析 SSE 文本帧，兼容跨分块拆分、\r\n、多行 data 与心跳注释行。
-export function createSSEParser(onFrame: (frame: SSEFrame) => void) {
+export function createSSEParser(onFrame: FrameHandler) {
     let buffer = '';
     let eventName = 'message';
     let dataLines: string[] = [];
@@ -20,13 +23,12 @@ export function createSSEParser(onFrame: (frame: SSEFrame) => void) {
         };
         eventName = 'message';
         dataLines = [];
-        onFrame(frame);
+        return onFrame(frame);
     }
 
     function processLine(line: string) {
         if (line === '') {
-            dispatch();
-            return;
+            return dispatch();
         }
         if (line.startsWith(':')) return;
         const colon = line.indexOf(':');
@@ -50,8 +52,9 @@ export function createSSEParser(onFrame: (frame: SSEFrame) => void) {
         const remainder = lines.pop() ?? '';
         buffer = holdTrailingCR ? `${remainder}\r` : remainder;
         for (const line of lines) {
-            processLine(line);
+            if (processLine(line) === false) return false;
         }
+        return true;
     }
 
     return {feed};
@@ -59,7 +62,7 @@ export function createSSEParser(onFrame: (frame: SSEFrame) => void) {
 
 export async function readSSEStream(
     stream: ReadableStream<Uint8Array>,
-    onFrame: (frame: SSEFrame) => void,
+    onFrame: FrameHandler,
 ): Promise<void> {
     const reader = stream.getReader();
     const decoder = new TextDecoder('utf-8');
@@ -73,13 +76,12 @@ export async function readSSEStream(
                 completed = true;
                 break;
             }
-            if (value) {
-                parser.feed(decoder.decode(value, {stream: true}), false);
-            }
+            if (value && !parser.feed(decoder.decode(value, {stream: true}))) break;
         }
     } finally {
         if (!completed) {
-            await reader.cancel().catch(() => {});
+            // 终态已送达，网络层的异步清理不应阻塞界面解锁。
+            void reader.cancel().catch(() => {});
         }
         reader.releaseLock();
     }

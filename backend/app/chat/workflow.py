@@ -20,7 +20,13 @@ from app.llm.output_parser import (
 from app.llm.token_counter import count_tokens
 from app.logger.account_logging import logger
 from app.persona.loader import persona
-from app.tools.music_tool import bind_music_turn_context, extract_music_turn_context
+from app.tools.music_tool import (
+    apply_music_output,
+    bind_music_turn_context,
+    extract_music_turn_context,
+    is_random_play,
+    parse_music_payload,
+)
 from app.tools.registry import CHAT_TOOLS
 
 
@@ -46,7 +52,7 @@ def _summarize_tool_only_parts(tool_parts: list[dict]) -> str:
     summaries: list[str] = []
     for part in tool_parts:
         raw_output = str(part.get('output') or '')
-        parsed = _parse_music_payload(raw_output)
+        parsed = parse_music_payload(raw_output)
         if parsed is not None:
             msg = str(parsed.get('message') or '').split('（前端', 1)[0].strip()
             if msg:
@@ -57,23 +63,31 @@ def _summarize_tool_only_parts(tool_parts: list[dict]) -> str:
     return '；'.join(summaries) if summaries else '已完成工具操作。'
 
 
+def _estimate_turn_tokens(turn: dict) -> int:
+    segments = [turn['user']]
+    answer = turn.get('answer') or ''
+    if answer.strip():
+        segments.append(answer)
+    else:
+        for part in turn.get('parts', ()):
+            if isinstance(part, dict) and part.get('type') == 'tool':
+                segments.append(_tool_context_output(str(part.get('output') or '')))
+    return count_tokens('\n'.join(segments)) + 4
+
+
 def _estimate_context_tokens(memory: ConversationMemory) -> int:
-    segments = [memory.abstract_cache] if memory.abstract_cache else []
+    # 已保存的轮次不会原地编辑。分词结果仅随对应会话缓存保留，不写入历史记录。
+    total = 0
+    if memory.abstract_cache:
+        if memory.abstract_tokens is None:
+            memory.abstract_tokens = count_tokens(memory.abstract_cache)
+        total = memory.abstract_tokens
     for turn in memory.history_cache:
-        segments.append(turn['user'])
-        answer = turn.get('answer') or ''
-        if answer.strip():
-            segments.append(answer)
-        else:
-            tool_parts = [
-                part for part in turn.get('parts', ())
-                if isinstance(part, dict) and part.get('type') == 'tool'
-            ]
-            for part in tool_parts:
-                segments.append(str(part.get('output') or '')[:MAX_TOOL_CONTEXT_CHARS])
-    joined = '\n'.join(segments)
-    tokens = count_tokens(joined) if joined else 0
-    return tokens + 4 * len(memory.history_cache)
+        idx = turn['turn_index']
+        if idx not in memory.token_counts:
+            memory.token_counts[idx] = _estimate_turn_tokens(turn)
+        total += memory.token_counts[idx]
+    return total
 
 
 def _append_history_turn_messages(messages: list, turn: dict) -> None:
@@ -94,7 +108,7 @@ def _append_history_turn_messages(messages: list, turn: dict) -> None:
             tool_name = str(part.get('name') or 'unknown_tool')
             raw_args = part.get('args')
             tool_args = raw_args if isinstance(raw_args, dict) else {}
-            output = str(part.get('output') or '')[:MAX_TOOL_CONTEXT_CHARS]
+            output = _tool_context_output(str(part.get('output') or ''))
             normalized_calls.append({'id': call_id, 'name': tool_name, 'args': tool_args, 'type': 'tool_call'})
             openai_raw_calls.append({
                 'id': call_id,
@@ -129,7 +143,7 @@ def _build_messages(user_input: str, memory: ConversationMemory | None) -> list:
     return messages
 
 
-def _iter_completed_tool_outputs(memory: ConversationMemory | None, current_parts: list[dict]):
+def _iter_completed_tool_outputs(memory: ConversationMemory | None):
     if memory is not None:
         for hist_turn in memory.history_cache:
             for part in hist_turn.get('parts', ()):
@@ -137,11 +151,6 @@ def _iter_completed_tool_outputs(memory: ConversationMemory | None, current_part
                     output = part.get('output')
                     if isinstance(output, str) and output:
                         yield output
-    for part in current_parts:
-        if part.get('type') == 'tool' and part.get('status') == 'ok':
-            output = part.get('output')
-            if isinstance(output, str) and output:
-                yield output
 
 
 def _normalize_tool_args(raw_args) -> tuple[dict, bool]:
@@ -162,32 +171,40 @@ def _normalize_tool_args(raw_args) -> tuple[dict, bool]:
     return {}, False
 
 
-def _parse_music_payload(raw_output: str) -> dict | None:
-    if not raw_output or '"_xiaowan_music"' not in raw_output:
-        return None
-    try:
-        parsed = json.loads(raw_output)
-    except ValueError:
-        return None
-    if not isinstance(parsed, dict) or parsed.get('_xiaowan_music') is not True:
-        return None
-    return parsed
+def _tool_context_output(raw_output: str) -> str:
+    music = parse_music_payload(raw_output)
+    if music is None:
+        return raw_output[:MAX_TOOL_CONTEXT_CHARS]
 
-
-def _extract_music_command(raw_output: str) -> dict | None:
-    parsed = _parse_music_payload(raw_output)
-    if parsed is None:
-        return None
-    command = parsed.get('player_command')
-    return command if isinstance(command, dict) and isinstance(command.get('action'), str) else None
-
-
-def _is_music_card_output(raw_output: str) -> bool:
-    parsed = _parse_music_payload(raw_output)
-    if parsed is None:
-        return False
-    tracks = parsed.get('tracks')
-    return isinstance(tracks, list) and len(tracks) > 0
+    # 完整卡片留给前端。模型需要按顺序点播的编号和歌名，无需重复的播放器曲目列表。
+    summary = {
+        '_xiaowan_music': True,
+        'kind': music['kind'],
+        'message': str(music.get('message') or '').split('（前端', 1)[0][:200],
+    }
+    if isinstance(music.get('total'), int):
+        summary['total'] = music['total']
+    command = music.get('player_command')
+    if isinstance(command, dict):
+        summary['action'] = str(command.get('action') or '')[:32]
+        if 'autoplay' in command:
+            summary['autoplay'] = bool(command['autoplay'])
+    tracks = music.get('tracks')
+    if isinstance(tracks, list):
+        summary['tracks'] = [
+            {
+                'id': str(track.get('id') or '')[:16],
+                'title': str(track.get('title') or '')[:80],
+                'artist': str(track.get('artist') or '')[:40],
+            }
+            for track in tracks if isinstance(track, dict)
+        ]
+    output = json.dumps(summary, ensure_ascii=False, separators=(',', ':'))
+    if len(output) > MAX_TOOL_CONTEXT_CHARS:
+        # 文件名含大量需转义的字符时，仍须返回完整 JSON，并保留点播编号。
+        summary['tracks'] = [{'id': track['id']} for track in summary.get('tracks', ())]
+        output = json.dumps(summary, ensure_ascii=False, separators=(',', ':'))
+    return output
 
 
 def run_agent_turn(
@@ -221,6 +238,7 @@ def run_agent_turn(
     answer_chunks: list[str] = []
     total_tokens = 0
     tool_call_count = 0
+    music_ctx = None
 
     def append_text(delta: str) -> None:
         if not delta:
@@ -294,6 +312,21 @@ def run_agent_turn(
             tool_name = str(call_dict.get('name') or '')
             tool_args, args_valid = _normalize_tool_args(call_dict.get('args'))
             parsed_valid_calls.append((call_id, tool_name, tool_args, args_valid))
+
+        if music_ctx is None and any(
+            name in ('control_player', 'play_music', 'create_playlist')
+            for _, name, _, _ in parsed_valid_calls
+        ):
+            music_ctx = extract_music_turn_context(_iter_completed_tool_outputs(memory))
+        # 模型有时同时发出随机点播和切歌指令。有队列时只保留切歌，避免随机点播覆盖队列。
+        if music_ctx and music_ctx.has_active_playlist and any(
+            name == 'control_player' and valid and args.get('action') in ('next', 'prev')
+            for _, name, args, valid in parsed_valid_calls
+        ):
+            parsed_valid_calls = [
+                entry for entry in parsed_valid_calls
+                if not (entry[1] == 'play_music' and entry[3] and is_random_play(entry[2]))
+            ]
 
         # 当同一轮并行调用了立即播放的新曲目/歌单时，剔除冗余的切歌/停止/恢复指令，
         # 避免双重触发播放器控制并破坏纯音乐卡片直出早退。
@@ -374,9 +407,6 @@ def run_agent_turn(
                     raw_output = f'未找到工具：{tool_name}'
                 else:
                     try:
-                        music_ctx = extract_music_turn_context(
-                            _iter_completed_tool_outputs(memory, parts),
-                        )
                         with bind_music_turn_context(music_ctx):
                             raw_result = tool.invoke(tool_args)
                         status = 'ok'
@@ -393,8 +423,11 @@ def run_agent_turn(
 
             check_cancelled()
             raw_output = replace_invalid_unicode(raw_output)
-            display_output = raw_output[:MAX_TOOL_DISPLAY_CHARS]
-            context_output = raw_output[:MAX_TOOL_CONTEXT_CHARS]
+            music = parse_music_payload(raw_output) if status == 'ok' else None
+            if music is not None and music_ctx is not None:
+                music_ctx = apply_music_output(music_ctx, music)
+            display_output = raw_output if music is not None else raw_output[:MAX_TOOL_DISPLAY_CHARS]
+            context_output = _tool_context_output(raw_output)
             tool_part['status'] = status
             tool_part['output'] = display_output
             if emit is not None:
@@ -404,11 +437,11 @@ def run_agent_turn(
                     'status': status,
                     'output': display_output,
                 })
-                if status == 'ok':
-                    music_command = _extract_music_command(raw_output)
-                    if music_command is not None:
-                        emit('music_action', music_command)
-            if status != 'ok' or not _is_music_card_output(raw_output):
+                command = music.get('player_command') if music else None
+                if isinstance(command, dict) and isinstance(command.get('action'), str):
+                    emit('music_action', command)
+            tracks = music.get('tracks') if music else None
+            if not isinstance(tracks, list) or not tracks:
                 all_music_cards = False
             messages.append(ToolMessage(content=context_output, tool_call_id=call_id, name=tool_name))
 

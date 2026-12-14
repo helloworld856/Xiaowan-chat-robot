@@ -1,6 +1,6 @@
 import {computed, ref} from 'vue';
 import {normalizeMusicTrack} from '../ts/music.ts';
-import type {MusicPlayerCommand, MusicTrack, PlayMode} from '../ts/music.ts';
+import type {MusicPlayerCommand, MusicPlayerState, MusicTrack, PlayMode} from '../ts/music.ts';
 
 interface AudioLike {
     src: string;
@@ -27,7 +27,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
     const muted = ref(false);
     const mode = ref<PlayMode>('list');
     const notice = ref('');
-    const mountedCards = ref<Array<{cardId: string; trackIds: string[]}>>([]);
+    const mountedCards = ref<Array<{cardId: string; trackIds: string[]; order: number}>>([]);
     const pinnedCardId = ref('');
     let nextCardSeq = 0;
 
@@ -40,6 +40,10 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         return index >= 0 && index < queue.value.length ? queue.value[index] : null;
     });
 
+    function getMusicState(): MusicPlayerState {
+        return {queue_size: queue.value.length, current_track_id: currentTrack.value?.id ?? null};
+    }
+
     const activeCardId = computed<string>(() => {
         const active = currentTrack.value;
         if (!active) return '';
@@ -50,24 +54,22 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
             );
             if (pinned) return pinned.cardId;
         }
-        for (let i = cards.length - 1; i >= 0; i--) {
-            if (cards[i].trackIds.includes(active.id)) {
-                return cards[i].cardId;
-            }
+        // 向上翻页会更晚挂载旧卡片。按消息顺序选取，用户手动激活的卡片仍优先。
+        let latest: typeof cards[number] | undefined;
+        for (const card of cards) {
+            if ((!latest || card.order >= latest.order) && card.trackIds.includes(active.id)) latest = card;
         }
-        return '';
+        return latest?.cardId ?? '';
     });
 
-    function registerCard(cardId: string, trackIds: readonly string[]) {
+    function registerCard(cardId: string, trackIds: readonly string[], turnIndex?: number | null) {
         if (!cardId) return;
-        const nextIds = [...trackIds];
+        const card = {cardId, trackIds: [...trackIds], order: turnIndex ?? Infinity};
         const existingIndex = mountedCards.value.findIndex(entry => entry.cardId === cardId);
         if (existingIndex >= 0) {
-            const copy = [...mountedCards.value];
-            copy[existingIndex] = {cardId, trackIds: nextIds};
-            mountedCards.value = copy;
+            mountedCards.value[existingIndex] = card;
         } else {
-            mountedCards.value = [...mountedCards.value, {cardId, trackIds: nextIds}];
+            mountedCards.value.push(card);
         }
     }
 
@@ -305,10 +307,10 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         loadCurrentTrack(true);
     }
 
-    function prev() {
+    function prev(restartCurrent = true) {
         const count = queue.value.length;
         if (count === 0) return;
-        if (currentTime.value > 3 && audio) {
+        if (restartCurrent && currentTime.value > 3 && audio) {
             seek(0);
             return;
         }
@@ -375,7 +377,8 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         switch (command.action) {
             case 'play_track': {
                 const track = normalizeMusicTrack(command.track);
-                if (track) playTrack(track);
+                // 聊天点播单曲时替换播放列表，只有 enqueue 才向当前队列追加。
+                if (track) loadPlaylist([track]);
                 break;
             }
             case 'enqueue': {
@@ -401,7 +404,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
                 next();
                 break;
             case 'prev':
-                prev();
+                prev(false);
                 break;
             case 'stop':
                 stop();
@@ -430,6 +433,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         queue,
         currentIndex,
         currentTrack,
+        getMusicState,
         activeCardId,
         playlistTitle,
         playing,

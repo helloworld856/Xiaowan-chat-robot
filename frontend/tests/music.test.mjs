@@ -131,6 +131,56 @@ test('music player surfaces friendly notice when browser blocks autoplay', async
     assert.match(player.notice.value, /自动播放/);
 });
 
+test('chat navigates queued tracks, while consecutive single-track switches stay single', () => {
+    const player = createMusicPlayer(() => createFakeAudio());
+    const a = makeTrack('1111111111111111', '晴天');
+    const b = makeTrack('2222222222222222', '稻香');
+    const c = makeTrack('3333333333333333', '夜曲');
+    player.applyMusicAction({action: 'play_track', track: a});
+    player.applyMusicAction({action: 'enqueue', track: b});
+    player.applyMusicAction({action: 'enqueue', track: b});
+    assert.deepEqual(player.queue.value.map(t => t.id), [a.id, b.id]);
+    player.applyMusicAction({action: 'next'});
+    assert.equal(player.currentTrack.value.id, b.id);
+    player.seek(30);
+    player.applyMusicAction({action: 'prev'});
+    assert.equal(player.currentTrack.value.id, a.id);
+    player.applyMusicAction({action: 'play_track', track: b});
+    player.applyMusicAction({action: 'play_track', track: c});
+    assert.deepEqual(player.queue.value.map(t => t.id), [c.id]);
+});
+
+test('chat state follows manual card playback, stop and logout', () => {
+    const player = createMusicPlayer(() => createFakeAudio());
+    const a = makeTrack('1111111111111111', '晴天');
+    const b = makeTrack('2222222222222222', '稻香');
+    player.playTrack(b, [a, b], '手动歌单', 'card');
+    assert.deepEqual(player.getMusicState(), {queue_size: 2, current_track_id: b.id});
+    player.stop();
+    assert.deepEqual(player.getMusicState(), {queue_size: 2, current_track_id: b.id});
+    player.reset();
+    assert.deepEqual(player.getMusicState(), {queue_size: 0, current_track_id: null});
+});
+
+test('prepending a history page cannot steal playback progress from a newer card', () => {
+    const player = createMusicPlayer(() => createFakeAudio());
+    const card = new URL('../src/components/MusicCard.vue', import.meta.url);
+    const imports = {
+        '../composables/useMusicPlayer.ts': {useMusicPlayer: () => player},
+        '../ts/music.ts': musicModule,
+    };
+    const track = makeTrack('9999999999999999', '歌曲');
+    const payload = parseMusicToolPayload(JSON.stringify({_xiaowan_music: true, kind: 'play', tracks: [track]}));
+    const newer = mountComponent(card, {imports, props: {payload, turnIndex: 78}});
+    player.applyMusicAction({action: 'play_track', track});
+    const playing = player.activeCardId.value;
+    const older = mountComponent(card, {imports, props: {payload, turnIndex: 26}});
+    assert.ok(playing);
+    assert.equal(player.activeCardId.value, playing);
+    older.unmount();
+    newer.unmount();
+});
+
 test('duplicate MusicCards for the same track only show active state and progress on one card at a time', () => {
     const audio = createFakeAudio();
     const player = createMusicPlayer(() => audio);

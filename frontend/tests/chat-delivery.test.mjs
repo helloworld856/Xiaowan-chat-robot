@@ -4,8 +4,6 @@ import fs from 'node:fs';
 import {compileModule, mountComponent, nextTick} from './vue-harness.mjs';
 
 const chatFormat = compileModule(fs.readFileSync(new URL('../src/ts/chat_format.ts', import.meta.url), 'utf8'));
-const markdown = compileModule(fs.readFileSync(new URL('../src/ts/markdown.ts', import.meta.url), 'utf8'));
-const musicModule = compileModule(fs.readFileSync(new URL('../src/ts/music.ts', import.meta.url), 'utf8'));
 const useChatSource = fs.readFileSync(new URL('../src/composables/useChat.ts', import.meta.url), 'utf8');
 const flushAsync = () => new Promise(setImmediate);
 
@@ -33,6 +31,8 @@ function createChatHarness({
     }),
     deleteConversationAPI = async () => ({ok: true}),
     confirmAction = async () => '',
+    getMusicState,
+    scrollAfterRender = () => {},
     maxMessageChars = 8000,
 } = {}) {
     let generation = 0;
@@ -59,8 +59,9 @@ function createChatHarness({
         canSend: () => true,
         showAlert: msg => alerts.push(msg),
         confirmAction,
+        getMusicState,
         onBusyChange: val => locks.push(val),
-        scrollAfterRender() {},
+        scrollAfterRender,
     });
     return {
         ...state,
@@ -73,6 +74,165 @@ function createChatHarness({
         },
     };
 }
+
+function page(id, indices, has_more = false) {
+    return {
+        conversation: {id, title: `会话 ${id}`, created_at: 1, updated_at: 2},
+        turns: indices.map(index => ({
+            turn_index: index, user: `问${index}`, answer: `答${index}`,
+            parts: [{type: 'text', text: `答${index}`}], created_at: index + 1,
+        })),
+        has_more,
+    };
+}
+
+function startStream(options = {}) {
+    const stream = Promise.withResolvers();
+    let request;
+    const app = createChatHarness({
+        ...options,
+        chatStreamAPI(_text, _id, opts) {
+            request = opts;
+            return stream.promise;
+        },
+    });
+    app.draft.value = '问0';
+    const pending = app.sendMessage();
+    return {app, request, pending, ...stream};
+}
+
+function doneEvent() {
+    const {conversation, turns} = page(42, [0]);
+    return {event: 'done', data: {saved: true, conversation, turn: turns[0]}};
+}
+
+test('a refused cancellation leaves the stream open for a committed reply', async () => {
+    const cancellation = Promise.withResolvers();
+    const ids = [];
+    const {app, request, pending, resolve} = startStream({
+        cancelChatAPI(id) { ids.push(id); return cancellation.promise; },
+    });
+    request.onEvent({event: 'token', data: {text: '答'}});
+    app.cancelSend();
+    app.cancelSend();
+    assert.deepEqual(ids, [request.turnId]);
+    assert.equal(request.signal.aborted, false);
+    cancellation.resolve({ok: true, cancelled: false});
+    await flushAsync();
+    assert.equal(app.busy.value, true);
+    assert.equal(app.draft.value, '');
+    assert.equal(app.turns.value[0].answer, '答');
+    request.onEvent(doneEvent());
+    resolve();
+    await pending;
+    assert.equal(app.currentConversationId.value, 42);
+    assert.equal(app.turns.value[0].answer, '答0');
+    assert.equal(app.draft.value, '');
+    assert.deepEqual(app.alerts, []);
+});
+
+test('stopping before the stream opens waits for HTTP 499 and preserves newer input', async () => {
+    const {app, request, pending, reject} = startStream({
+        cancelChatAPI: async () => ({ok: true, cancelled: false}),
+    });
+    app.cancelSend();
+    await flushAsync();
+    assert.equal(request.signal.aborted, false);
+    app.draft.value = '下一问';
+    reject(new UserCancelledChatError());
+    await pending;
+    assert.deepEqual(app.turns.value, []);
+    assert.equal(app.draft.value, '问0\n下一问');
+    assert.deepEqual(app.alerts, []);
+});
+
+test('cancel request failure keeps the stream live and allows another stop', async () => {
+    let attempts = 0;
+    const {app, request, pending} = startStream({
+        async cancelChatAPI() {
+            if (++attempts === 1) throw new Error('network');
+            return {ok: true, cancelled: true};
+        },
+    });
+    app.cancelSend();
+    await flushAsync();
+    assert.equal(request.signal.aborted, false);
+    assert.equal(app.cancellable.value, true);
+    assert.match(app.alerts[0], /停止|取消/);
+    app.cancelSend();
+    await pending;
+    assert.equal(request.signal.aborted, true);
+    assert.deepEqual(app.turns.value, []);
+    assert.equal(app.draft.value, '问0');
+});
+
+test('a cancellation response arriving after done cannot undo a committed turn', async () => {
+    const cancellation = Promise.withResolvers();
+    const {app, request, pending, resolve} = startStream({cancelChatAPI: () => cancellation.promise});
+    app.cancelSend();
+    request.onEvent(doneEvent());
+    cancellation.resolve({ok: true, cancelled: true});
+    await flushAsync();
+    resolve();
+    await pending;
+    assert.equal(app.turns.value[0]?.answer, '答0');
+    assert.equal(app.draft.value, '');
+    assert.equal(request.signal.aborted, false);
+});
+
+test('a transport error reported after done does not mark the saved reply as failed', async () => {
+    const {app, request, pending, reject} = startStream();
+    request.onEvent(doneEvent());
+    reject(new Error('连接关闭'));
+    await pending;
+    assert.equal(app.turns.value[0].answer, '答0');
+    assert.equal(app.turns.value[0].streamError, undefined);
+    assert.deepEqual(app.alerts, []);
+});
+
+test('an old cancellation response cannot cancel the next account’s turn', async () => {
+    const cancellation = Promise.withResolvers();
+    const streams = [];
+    const app = createChatHarness({
+        cancelChatAPI: () => cancellation.promise,
+        chatStreamAPI(_text, _cid, request) {
+            return new Promise(resolve => streams.push({request, resolve}));
+        },
+    });
+    app.draft.value = '上个账号';
+    const first = app.sendMessage();
+    app.cancelSend();
+    app.nextAccount();
+    await first;
+    app.draft.value = '问0';
+    const second = app.sendMessage();
+    cancellation.resolve({ok: true, cancelled: true});
+    await flushAsync();
+    assert.equal(app.cancellable.value, true);
+    assert.equal(streams[1].request.signal.aborted, false);
+    streams[1].request.onEvent(doneEvent());
+    streams[1].resolve();
+    await second;
+    assert.equal(app.turns.value[0].answer, '答0');
+    assert.equal(app.draft.value, '');
+});
+
+test('each send reads the latest player state', async () => {
+    const snapshots = [];
+    let state = {queue_size: 0, current_track_id: null};
+    const app = createChatHarness({
+        getMusicState: () => state,
+        async chatStreamAPI(_text, _id, options) {
+            snapshots.push(options.musicState);
+            options.onEvent({event: 'cancelled', data: {}});
+        },
+    });
+    app.draft.value = '播放';
+    await app.sendMessage();
+    state = {queue_size: 1, current_track_id: 'track-1'};
+    await app.sendMessage();
+    assert.deepEqual(snapshots, [{queue_size: 0, current_track_id: null}, state]);
+});
 
 test('streaming events interleave text and tool parts, clear typing on first part, and promote new conversation', async () => {
     let streamControls;
@@ -141,6 +301,99 @@ test('streaming events interleave text and tool parts, clear typing on first par
     assert.equal(app.turns.value[0].turnIndex, 0);
     assert.deepEqual(app.turns.value[0].parts, authoritativeParts);
     assert.deepEqual(app.alerts, []);
+});
+
+function controlFrames(t) {
+    let nextId = 0;
+    const frames = new Map();
+    for (const [name, callback] of Object.entries({
+        requestAnimationFrame(fn) { frames.set(++nextId, fn); return nextId; },
+        cancelAnimationFrame(id) { frames.delete(id); },
+    })) {
+        const original = Object.getOwnPropertyDescriptor(globalThis, name);
+        Object.defineProperty(globalThis, name, {configurable: true, value: callback});
+        t.after(() => {
+            if (original) Object.defineProperty(globalThis, name, original);
+            else delete globalThis[name];
+        });
+    }
+    return frames;
+}
+
+test('unchanged stream parts retain their identity for rendering', () => {
+    const {reduceStreamParts} = createChatHarness().mod;
+    const first = {type: 'text', text: '开头'};
+    const started = reduceStreamParts([first], {
+        event: 'tool_start', data: {name: 'time', id: 'one', args: {}},
+    });
+    assert.equal(started[0], first);
+    const ended = reduceStreamParts(started, {
+        event: 'tool_end', data: {name: 'time', id: 'one', status: 'ok', output: '10:00'},
+    });
+    assert.equal(ended[0], first);
+    assert.equal(started[1].status, 'running');
+    const reply = reduceStreamParts(ended, {event: 'token', data: {text: '时间'}});
+    const more = reduceStreamParts(reply, {event: 'token', data: {text: '是'}});
+    assert.equal(more[1], ended[1]);
+    assert.equal(reply[2].text, '时间');
+});
+
+test('pending tokens survive an unexpected transport failure', async t => {
+    const frames = controlFrames(t);
+    const {app, request, reject, pending} = startStream();
+    request.onEvent({event: 'token', data: {text: '部分回答'}});
+    assert.equal(frames.size, 1);
+    reject(new Error('连接中断'));
+    await pending;
+    assert.equal(frames.size, 0);
+    assert.equal(app.turns.value[0].answer, '部分回答');
+    assert.equal(app.turns.value[0].streamError, '连接中断');
+});
+
+test('tokens render once per frame and flush before tools and stream errors', async t => {
+    const frames = controlFrames(t);
+    const scrolls = [];
+    const {app, request, pending, resolve} = startStream({scrollAfterRender: force => scrolls.push(force)});
+    const token = text => request.onEvent({event: 'token', data: {text}});
+    token('你');
+    token('好');
+    assert.equal(frames.size, 1);
+    assert.deepEqual(scrolls, [true]);
+    const [id, render] = frames.entries().next().value;
+    frames.delete(id);
+    render();
+    const turn = app.turns.value[0];
+    assert.equal(turn.answer, '你好');
+    assert.deepEqual(scrolls, [true, false]);
+    token('！');
+    request.onEvent({event: 'tool_start', data: {id: 'one', name: 'time', args: {}}});
+    assert.equal(frames.size, 0);
+    assert.equal(turn.parts[0].text, '你好！');
+    assert.equal(turn.parts[1].status, 'running');
+    token('部分回复');
+    request.onEvent({event: 'error', data: {message: '中断'}});
+    assert.equal(turn.answer, '你好！部分回复');
+    assert.equal(turn.parts[1].status, 'error');
+    assert.equal(frames.size, 0);
+    resolve();
+    await pending;
+});
+
+test('pending tokens never appear after done, cancellation or account reset', async t => {
+    const frames = controlFrames(t);
+    for (const action of ['done', 'cancel', 'reset']) {
+        const {app, request, pending, resolve} = startStream();
+        request.onEvent({event: 'token', data: {text: '未显示'}});
+        assert.equal(frames.size, 1);
+        if (action === 'done') {
+            request.onEvent(doneEvent());
+            resolve();
+        } else if (action === 'cancel') app.cancelSend();
+        else app.nextAccount();
+        await pending;
+        assert.equal(frames.size, 0);
+        assert.deepEqual(app.turns.value.map(t => t.answer), action === 'done' ? ['答0'] : []);
+    }
 });
 
 test('the chat limit counts Unicode characters and preserves an oversized draft', async () => {
@@ -252,6 +505,110 @@ test('stream error event marks running tools failed, and unsaved done alerts use
     await app.sendMessage();
     assert.equal(app.turns.value[1].answer, '临时回复');
     assert.match(app.alerts[1], /未保存/);
+});
+
+test('paging prepends earlier turns once, preserving visible turns and scroll position', async () => {
+    const earlier = Promise.withResolvers();
+    const scrolls = [];
+    const calls = [];
+    const app = createChatHarness({
+        getConversationAPI(id, before) {
+            calls.push([id, before]);
+            return before === undefined ? page(id, [2, 3], true) : earlier.promise;
+        },
+        scrollAfterRender: force => scrolls.push(force),
+    });
+    await app.selectConversation(2);
+    const visible = app.turns.value[0];
+    assert.equal(app.hasMoreTurns.value, true);
+    const pending = app.loadOlderTurns();
+    assert.equal(app.loadingOlderTurns.value, true);
+    assert.equal(await app.loadOlderTurns(), false);
+    earlier.resolve(page(2, [0, 1]));
+    assert.equal(await pending, true);
+    assert.equal(app.loadingOlderTurns.value, false);
+    assert.equal(app.hasMoreTurns.value, false);
+    assert.deepEqual(app.turns.value.map(turn => turn.turnIndex), [0, 1, 2, 3]);
+    assert.equal(app.turns.value[2], visible);
+    assert.deepEqual(scrolls, [true]);
+    assert.equal(await app.loadOlderTurns(), false);
+    assert.deepEqual(calls, [[2, undefined], [2, 2]]);
+});
+
+test('a stale page cannot affect another conversation or unlock its pending page', async () => {
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    const app = createChatHarness({
+        getConversationAPI(id, before) {
+            if (before === undefined) return page(id, [id], true);
+            return id === 1 ? first.promise : second.promise;
+        },
+    });
+    await app.selectConversation(1);
+    const oldRequest = app.loadOlderTurns();
+    await app.selectConversation(2);
+    assert.equal(app.loadingOlderTurns.value, false);
+    const currentRequest = app.loadOlderTurns();
+    first.resolve(page(1, [0]));
+    assert.equal(await oldRequest, false);
+    assert.equal(app.loadingOlderTurns.value, true);
+    assert.deepEqual(app.turns.value.map(turn => turn.turnIndex), [2]);
+    second.reject(new Error('分页加载失败'));
+    assert.equal(await currentRequest, false);
+    assert.equal(app.loadingOlderTurns.value, false);
+    assert.equal(app.hasMoreTurns.value, true);
+    assert.deepEqual(app.alerts, ['分页加载失败']);
+    app.startNewConversation();
+    assert.equal(app.hasMoreTurns.value, false);
+});
+
+test('drafts and quotes stay with their conversation, including the unsaved chat', async () => {
+    const app = createChatHarness();
+    app.draft.value = '新会话草稿';
+    app.setQuote('小晚', '新会话引用');
+    await app.selectConversation(1);
+    assert.equal(app.draft.value, '');
+    assert.equal(app.quote.value, null);
+    app.draft.value = '会话一';
+    app.setQuote('你', '引用一');
+    await app.selectConversation(2);
+    assert.equal(app.draft.value, '');
+    assert.equal(app.quote.value, null);
+    app.draft.value = '会话二';
+    await app.selectConversation(1);
+    assert.equal(app.draft.value, '会话一');
+    assert.deepEqual(app.quote.value, {speaker: '你', text: '引用一'});
+    await app.deleteConversation(2);
+    await app.deleteConversation(1);
+    assert.equal(app.draft.value, '新会话草稿');
+    assert.deepEqual(app.quote.value, {speaker: '小晚', text: '新会话引用'});
+    for (const id of [1, 2]) {
+        await app.selectConversation(id);
+        assert.equal(app.draft.value, '');
+        assert.equal(app.quote.value, null);
+    }
+    app.draft.value = '不应跨账号';
+    app.setQuote('你', '私有引用');
+    app.startNewConversation();
+    assert.equal(app.draft.value, '新会话草稿');
+    app.nextAccount();
+    assert.equal(app.draft.value, '');
+    await app.selectConversation(2);
+    assert.equal(app.draft.value, '');
+    assert.equal(app.quote.value, null);
+});
+
+test('a draft typed during the first reply follows the newly saved conversation', async () => {
+    const {app, request, pending, resolve} = startStream();
+    app.draft.value = '下一条消息';
+    request.onEvent(doneEvent());
+    resolve();
+    await pending;
+    assert.equal(app.draft.value, '下一条消息');
+    app.startNewConversation();
+    assert.equal(app.draft.value, '');
+    await app.selectConversation(42);
+    assert.equal(app.draft.value, '下一条消息');
 });
 
 test('conversation list supports loading, switching, renaming, deleting current conversation, and clearing', async () => {
@@ -379,9 +736,8 @@ test('inline conversation rename ignores Enter during IME composition and submit
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
-            './MusicCard.vue': {__esModule: true, default: {render: () => null}},
+            './ChatMessagePart.vue': {__esModule: true, default: {render: () => null}},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
-            '../ts/music.ts': musicModule,
             '../composables/useChat.ts': {
                 useChat: () => ({
                     conversations: ref([{id: 5, title: '旧标题', created_at: 1, updated_at: 1}]),
@@ -407,7 +763,6 @@ test('inline conversation rename ignores Enter during IME composition and submit
                 }),
             },
             '../ts/chat_format.ts': chatFormat,
-            '../ts/markdown.ts': markdown,
         },
         props: {ready: true, shortcut: 'enter', profile: null, persona: null, clearingHistory: false, showAlert() {}},
     });
@@ -452,9 +807,8 @@ test('Escape in a modal leaves the conversation sidebar open', async t => {
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
-            './MusicCard.vue': {__esModule: true, default: {render: () => null}},
+            './ChatMessagePart.vue': {__esModule: true, default: {render: () => null}},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
-            '../ts/music.ts': musicModule,
             '../composables/useChat.ts': {
                 useChat: () => ({
                     conversations: ref([]),
@@ -479,7 +833,6 @@ test('Escape in a modal leaves the conversation sidebar open', async t => {
                 }),
             },
             '../ts/chat_format.ts': chatFormat,
-            '../ts/markdown.ts': markdown,
         },
         props: {ready: true, shortcut: 'enter', profile: null, persona: null, clearingHistory: false, showAlert() {}},
     });

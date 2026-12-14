@@ -6,8 +6,8 @@ import {
 } from '../ts/api.ts';
 import type {ConfirmOptions} from '../ts/dialogs.ts';
 import {inputLimits} from '../ts/global_config.ts';
-import type {ChatStreamEvent, Conversation, Part} from '../ts/global_config.ts';
-import type {MusicPlayerCommand} from '../ts/music.ts';
+import type {ChatStreamEvent, Conversation, Part, Turn} from '../ts/global_config.ts';
+import type {MusicPlayerCommand, MusicPlayerState} from '../ts/music.ts';
 
 export interface QuoteDraft {
     speaker: string;
@@ -31,13 +31,13 @@ interface ChatOptions {
     confirmAction?: (options: ConfirmOptions) => Promise<string | null>;
     onBusyChange: (busy: boolean) => void;
     onMusicAction?: (command: MusicPlayerCommand) => void;
+    getMusicState?: () => MusicPlayerState;
     scrollAfterRender: (forceBottom: boolean) => void;
 }
 
 interface ActiveTurnControl {
     turnId: string;
-    controller: AbortController | null;
-    cancelled: boolean;
+    state: 'active' | 'cancelled' | 'finished';
     abort: () => void;
 }
 
@@ -50,24 +50,35 @@ function clonePart(part: Part): Part {
     return part.type === 'tool' ? {...part, args: {...part.args}} : {...part};
 }
 
+function historyTurn(conversationId: number, item: Turn): ChatTurn {
+    return {
+        id: `conv-${conversationId}-turn-${item.turn_index}`,
+        turnIndex: item.turn_index,
+        user: item.user,
+        answer: item.answer,
+        parts: item.parts.map(clonePart),
+        createdAt: item.created_at,
+    };
+}
+
 // 纯函数：将单条 SSE 事件归并到当前轮次的 parts 列表。
 export function reduceStreamParts(parts: readonly Part[], event: ChatStreamEvent): Part[] {
     switch (event.event) {
         case 'token': {
             const delta = event.data.text;
-            if (!delta) return parts.map(clonePart);
+            if (!delta) return [...parts];
             const last = parts[parts.length - 1];
             if (last && last.type === 'text') {
                 return [
-                    ...parts.slice(0, -1).map(clonePart),
+                    ...parts.slice(0, -1),
                     {type: 'text', text: last.text + delta},
                 ];
             }
-            return [...parts.map(clonePart), {type: 'text', text: delta}];
+            return [...parts, {type: 'text', text: delta}];
         }
         case 'tool_start':
             return [
-                ...parts.map(clonePart),
+                ...parts,
                 {
                     type: 'tool',
                     id: event.data.id,
@@ -79,7 +90,7 @@ export function reduceStreamParts(parts: readonly Part[], event: ChatStreamEvent
             ];
         case 'tool_end':
             return parts.map(part => {
-                if (part.type !== 'tool' || part.id !== event.data.id) return clonePart(part);
+                if (part.type !== 'tool' || part.id !== event.data.id) return part;
                 return {
                     ...part,
                     args: {...part.args},
@@ -91,7 +102,7 @@ export function reduceStreamParts(parts: readonly Part[], event: ChatStreamEvent
         case 'done':
             return event.data.turn.parts.map(clonePart);
         default:
-            return parts.map(clonePart);
+            return [...parts];
     }
 }
 
@@ -119,10 +130,13 @@ export function useChat(options: ChatOptions) {
     const conversations = ref<Conversation[]>([]);
     const currentConversationId = ref<number | null>(null);
     const loadingConversation = ref(false);
+    const hasMoreTurns = ref(false);
+    const loadingOlderTurns = ref(false);
     const deletingConversation = ref(false);
     const turns = ref<ChatTurn[]>([]);
     const draft = ref('');
     const quote = ref<QuoteDraft | null>(null);
+    const drafts = new Map<number | null, {text: string; quote: QuoteDraft | null}>();
     const busy = ref(false);
     const cancellable = ref(false);
     const isTyping = ref(false);
@@ -179,23 +193,41 @@ export function useChat(options: ChatOptions) {
         ];
     }
 
+    function showConversation(id: number | null, history: ChatTurn[] = [], hasMore = false) {
+        const previous = currentConversationId.value;
+        if (previous !== id) {
+            // 只缓存离开的会话。null 是尚未创建的新会话，首次保存时输入框随会话一起保留。
+            if (draft.value || quote.value) drafts.set(previous, {text: draft.value, quote: quote.value});
+            const saved = drafts.get(id);
+            drafts.delete(id);
+            draft.value = saved?.text ?? '';
+            quote.value = saved?.quote ?? null;
+            currentConversationId.value = id;
+        }
+        turns.value = history;
+        hasMoreTurns.value = hasMore && history.length > 0;
+        loadingOlderTurns.value = false;
+    }
+
+    function forgetConversation(id: number) {
+        conversations.value = conversations.value.filter(item => item.id !== id);
+        if (currentConversationId.value === id) showConversation(null);
+        drafts.delete(id);
+    }
+
     async function loadConversations() {
         const isCurrent = currentViewOperation();
         const data = await listConversationsAPI();
         if (!isCurrent()) return;
         conversations.value = [...data.conversations].sort((first, second) => second.updated_at - first.updated_at);
-        currentConversationId.value = null;
-        turns.value = [];
+        showConversation(null);
     }
 
     function startNewConversation(): boolean {
         if (busy.value || deletingConversation.value) return false;
         viewRevision++;
         loadingConversation.value = false;
-        currentConversationId.value = null;
-        turns.value = [];
-        quote.value = null;
-        draft.value = '';
+        showConversation(null);
         return true;
     }
 
@@ -204,11 +236,13 @@ export function useChat(options: ChatOptions) {
         if (currentConversationId.value === conversationId && !loadingConversation.value) return true;
         viewRevision++;
         const isCurrent = currentViewOperation();
+        loadingOlderTurns.value = false;
         loadingConversation.value = true;
         try {
             const data = await getConversationAPI(conversationId);
             if (!isCurrent()) return false;
-            currentConversationId.value = data.conversation.id;
+            showConversation(data.conversation.id,
+                data.turns.map(item => historyTurn(data.conversation.id, item)), data.has_more);
             const existingIndex = conversations.value.findIndex(item => item.id === data.conversation.id);
             if (existingIndex >= 0) {
                 conversations.value[existingIndex] = data.conversation;
@@ -216,15 +250,6 @@ export function useChat(options: ChatOptions) {
                 conversations.value = [data.conversation, ...conversations.value]
                     .sort((first, second) => second.updated_at - first.updated_at);
             }
-            turns.value = data.turns.map(item => reactive<ChatTurn>({
-                id: `conv-${data.conversation.id}-turn-${item.turn_index}`,
-                turnIndex: item.turn_index,
-                user: item.user,
-                answer: item.answer,
-                parts: item.parts.map(clonePart),
-                createdAt: item.created_at,
-            }));
-            quote.value = null;
             options.scrollAfterRender(true);
             return true;
         } catch (error) {
@@ -232,16 +257,40 @@ export function useChat(options: ChatOptions) {
                 return false;
             }
             if ((error as {status?: number})?.status === 404) {
-                conversations.value = conversations.value.filter(item => item.id !== conversationId);
-                if (currentConversationId.value === conversationId) {
-                    currentConversationId.value = null;
-                    turns.value = [];
-                }
+                forgetConversation(conversationId);
             }
             options.showAlert(error instanceof Error ? error.message : '会话详情加载失败');
             return false;
         } finally {
             if (isCurrent()) loadingConversation.value = false;
+        }
+    }
+
+    async function loadOlderTurns(): Promise<boolean> {
+        const id = currentConversationId.value;
+        const before = turns.value[0]?.turnIndex;
+        if (id === null || before == null || !hasMoreTurns.value || loadingOlderTurns.value ||
+            loadingConversation.value || deletingConversation.value) return false;
+
+        const sameView = currentViewOperation();
+        const isCurrent = () => sameView() && id === currentConversationId.value;
+        loadingOlderTurns.value = true;
+        try {
+            const data = await getConversationAPI(id, before);
+            if (!isCurrent()) return false;
+            const earlier = data.turns.filter(item => item.turn_index < before).map(item => historyTurn(id, item));
+            hasMoreTurns.value = data.has_more && earlier.length > 0;
+            if (!earlier.length) return false;
+            turns.value = [...earlier, ...turns.value];
+            return true;
+        } catch (error) {
+            if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) {
+                return false;
+            }
+            options.showAlert(error instanceof Error ? error.message : '历史消息加载失败');
+            return false;
+        } finally {
+            if (isCurrent()) loadingOlderTurns.value = false;
         }
     }
 
@@ -296,31 +345,24 @@ export function useChat(options: ChatOptions) {
             }
         }
         deletingConversation.value = true;
-        try {
-            await deleteConversationAPI(conversationId);
-            if (!isCurrent()) return false;
-            conversations.value = conversations.value.filter(item => item.id !== conversationId);
+        const remove = () => {
             if (currentConversationId.value === conversationId) {
                 viewRevision++;
                 loadingConversation.value = false;
-                currentConversationId.value = null;
-                turns.value = [];
-                quote.value = null;
             }
+            forgetConversation(conversationId);
+        };
+        try {
+            await deleteConversationAPI(conversationId);
+            if (!isCurrent()) return false;
+            remove();
             return true;
         } catch (error) {
             if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) {
                 return false;
             }
             if ((error as {status?: number})?.status === 404) {
-                conversations.value = conversations.value.filter(item => item.id !== conversationId);
-                if (currentConversationId.value === conversationId) {
-                    viewRevision++;
-                    loadingConversation.value = false;
-                    currentConversationId.value = null;
-                    turns.value = [];
-                    quote.value = null;
-                }
+                remove();
             }
             options.showAlert(error instanceof Error ? error.message : '删除会话失败');
             return false;
@@ -343,20 +385,23 @@ export function useChat(options: ChatOptions) {
         const targetConversationId = currentConversationId.value;
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
         let settleCancel: (() => void) | undefined;
-        const cancelGate = new Promise<never>((_, reject) => {
-            settleCancel = () => reject(typeof UserCancelledChatError === 'function'
-                ? new UserCancelledChatError() : new Error('cancelled'));
-        });
-        cancelGate.catch(() => {});
+        const cancelGate = new Promise<void>(resolve => { settleCancel = resolve; });
+        let pendingText = '';
+        let frameId: number | undefined;
+        const discardTokens = () => {
+            if (frameId !== undefined) globalThis.cancelAnimationFrame?.(frameId);
+            frameId = undefined;
+            pendingText = '';
+        };
 
         const control: ActiveTurnControl = {
             turnId,
-            controller,
-            cancelled: false,
+            state: 'active',
             abort() {
-                if (this.cancelled) return;
-                this.cancelled = true;
-                this.controller?.abort();
+                if (this.state !== 'active') return;
+                this.state = 'cancelled';
+                discardTokens();
+                controller?.abort();
                 settleCancel?.();
             },
         };
@@ -371,7 +416,6 @@ export function useChat(options: ChatOptions) {
         options.scrollAfterRender(true);
 
         let firstOutputRecorded = false;
-        let endedByCancelEvent = false;
 
         const recordFirstOutput = () => {
             if (firstOutputRecorded) return;
@@ -388,37 +432,70 @@ export function useChat(options: ChatOptions) {
             restoreCancelledDraft(turn.user);
         };
 
+        const flushTokens = (tool?: Extract<ChatStreamEvent, {event: 'tool_start' | 'tool_end'}>) => {
+            const text = pendingText;
+            discardTokens();
+            if (!isCurrent() || control.state !== 'active' || (!text && !tool)) return;
+            let parts = turn.parts;
+            if (text) {
+                parts = reduceStreamParts(parts, {event: 'token', data: {text}});
+                turn.answer += text;
+            }
+            turn.parts = tool ? reduceStreamParts(parts, tool) : parts;
+            if (turn.parts.length) {
+                isTyping.value = false;
+                recordFirstOutput();
+            }
+            options.scrollAfterRender(false);
+        };
+
+        const markStreamError = (message: string) => {
+            turn.streamError = message;
+            turn.parts = turn.parts.map(part =>
+                part.type === 'tool' && part.status === 'running' ? {...part, status: 'error'} : part
+            );
+            options.scrollAfterRender(false);
+        };
+
         try {
             try {
                 const request = chatStreamAPI(turn.user, targetConversationId, {
                     turnId: control.turnId,
-                    signal: control.controller?.signal,
+                    musicState: options.getMusicState?.(),
+                    signal: controller?.signal,
                     onEvent(event) {
-                        if (!isCurrent() || control.cancelled) return;
+                        if (!isCurrent() || activeControl !== control || control.state !== 'active') return;
                         switch (event.event) {
                             case 'start':
                                 break;
                             case 'token':
+                                pendingText += event.data.text;
+                                if (typeof requestAnimationFrame !== 'function') flushTokens();
+                                else if (frameId === undefined) {
+                                    frameId = requestAnimationFrame(() => {
+                                        frameId = undefined;
+                                        flushTokens();
+                                    });
+                                }
+                                break;
                             case 'tool_start':
                             case 'tool_end':
-                                turn.parts = reduceStreamParts(turn.parts, event);
-                                turn.answer = extractAnswerFromParts(turn.parts);
-                                if (turn.parts.length > 0) {
-                                    isTyping.value = false;
-                                    recordFirstOutput();
-                                }
-                                options.scrollAfterRender(false);
+                                flushTokens(event);
                                 break;
                             case 'music_action':
                                 options.onMusicAction?.(event.data);
                                 break;
                             case 'done': {
+                                // done 包含完整的服务端轮次，未渲染的增量已包含在内。
+                                const parts = reduceStreamParts(turn.parts, event);
                                 isTyping.value = false;
                                 cancellable.value = false;
                                 turn.turnIndex = event.data.turn.turn_index;
-                                turn.parts = reduceStreamParts(turn.parts, event);
+                                turn.parts = parts;
                                 turn.answer = event.data.turn.answer;
                                 turn.createdAt = event.data.turn.created_at;
+                                discardTokens();
+                                control.state = 'finished';
                                 recordFirstOutput();
                                 if (event.data.conversation) {
                                     currentConversationId.value = event.data.conversation.id;
@@ -439,21 +516,18 @@ export function useChat(options: ChatOptions) {
                                 break;
                             }
                             case 'error': {
+                                flushTokens();
                                 isTyping.value = false;
                                 cancellable.value = false;
                                 const message = event.data.message || 'AI 处理失败，请稍后重试';
-                                turn.streamError = message;
-                                turn.parts = turn.parts.map(part =>
-                                    part.type === 'tool' && part.status === 'running'
-                                        ? {...part, args: {...part.args}, status: 'error'}
-                                        : clonePart(part)
-                                );
-                                options.scrollAfterRender(false);
+                                markStreamError(message);
+                                control.state = 'finished';
                                 options.showAlert(message);
                                 break;
                             }
                             case 'cancelled':
-                                endedByCancelEvent = true;
+                                discardTokens();
+                                control.state = 'cancelled';
                                 isTyping.value = false;
                                 cancellable.value = false;
                                 break;
@@ -462,17 +536,16 @@ export function useChat(options: ChatOptions) {
                 });
                 await Promise.race([request, cancelGate]);
             } catch (error) {
-                if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) return;
+                if (!isCurrent() || control.state === 'finished' ||
+                    error instanceof AuthRequiredError || error instanceof CancelledRequestError) return;
                 isTyping.value = false;
-                if (control.cancelled || isUserCancelled(error)) {
+                if (control.state === 'cancelled' || isUserCancelled(error)) {
                     removeAndRestore();
                     return;
                 }
                 if (error instanceof ChatNotStartedError) {
                     if ((error as {status?: number}).status === 404 && targetConversationId !== null) {
-                        conversations.value = conversations.value.filter(item => item.id !== targetConversationId);
-                        currentConversationId.value = null;
-                        turns.value = [];
+                        forgetConversation(targetConversationId);
                         restoreCancelledDraft(turn.user);
                         options.showAlert('该会话不存在或已在其他窗口删除，已切换到新对话并保留输入内容。');
                     } else {
@@ -480,15 +553,10 @@ export function useChat(options: ChatOptions) {
                         options.showAlert(error.message);
                     }
                 } else {
+                    flushTokens();
                     const message = error instanceof Error && error.message ? error.message : '聊天请求失败，请稍后重试';
                     if (turn.parts.length > 0) {
-                        turn.streamError = message;
-                        turn.parts = turn.parts.map(part =>
-                            part.type === 'tool' && part.status === 'running'
-                                ? {...part, args: {...part.args}, status: 'error'}
-                                : clonePart(part)
-                        );
-                        options.scrollAfterRender(false);
+                        markStreamError(message);
                     } else {
                         removeAndRestore();
                     }
@@ -497,10 +565,11 @@ export function useChat(options: ChatOptions) {
                 return;
             }
 
-            if (isCurrent() && (control.cancelled || endedByCancelEvent)) {
+            if (isCurrent() && control.state === 'cancelled') {
                 removeAndRestore();
             }
         } finally {
+            discardTokens();
             if (activeControl === control) {
                 activeControl = null;
                 cancellable.value = false;
@@ -537,12 +606,19 @@ export function useChat(options: ChatOptions) {
         await submitMessage(turn);
     }
 
-    function cancelSend() {
+    async function cancelSend() {
         const control = activeControl;
         if (!control || !cancellable.value) return;
-        control.abort();
-        if (typeof cancelChatAPI === 'function') {
-            void cancelChatAPI(control.turnId).catch(() => {});
+        cancellable.value = false;
+        try {
+            const result = await cancelChatAPI(control.turnId);
+            // 轮次可能尚未排队，也可能已开始保存。未确认取消时继续等待原请求的终态。
+            if (activeControl === control && result.cancelled) control.abort();
+        } catch (error) {
+            if (activeControl !== control || control.state !== 'active' ||
+                error instanceof AuthRequiredError || error instanceof CancelledRequestError) return;
+            cancellable.value = true;
+            options.showAlert('停止请求失败，仍在等待回复，请重试。');
         }
     }
 
@@ -567,10 +643,10 @@ export function useChat(options: ChatOptions) {
         activeControl?.abort();
         activeControl = null;
         conversations.value = [];
-        currentConversationId.value = null;
+        showConversation(null);
+        drafts.clear();
         loadingConversation.value = false;
         deletingConversation.value = false;
-        turns.value = [];
         quote.value = null;
         cancellable.value = false;
         isTyping.value = false;
@@ -587,6 +663,8 @@ export function useChat(options: ChatOptions) {
         conversations,
         currentConversationId,
         loadingConversation,
+        hasMoreTurns,
+        loadingOlderTurns,
         deletingConversation,
         turns,
         draft,
@@ -599,6 +677,7 @@ export function useChat(options: ChatOptions) {
         loadConversations,
         startNewConversation,
         selectConversation,
+        loadOlderTurns,
         renameConversation,
         deleteConversation,
         sendMessage,

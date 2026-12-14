@@ -6,6 +6,7 @@ import type {MusicPayload, MusicTrack} from '../ts/music.ts';
 
 const props = defineProps<{
     payload: MusicPayload;
+    turnIndex?: number | null;
 }>();
 
 const player = useMusicPlayer();
@@ -13,9 +14,9 @@ const cardUid = player.allocateCardId();
 const brokenCovers = ref<Set<string>>(new Set());
 
 watch(
-    () => props.payload.tracks,
-    tracks => {
-        player.registerCard(cardUid, tracks.map(item => item.id));
+    [() => props.payload.tracks, () => props.turnIndex],
+    ([tracks, turnIndex]) => {
+        player.registerCard(cardUid, tracks.map(item => item.id), turnIndex);
     },
     {immediate: true},
 );

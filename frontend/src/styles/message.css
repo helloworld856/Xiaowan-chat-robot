@@ -42,6 +42,27 @@
     line-height: 1.55;
 }
 
+#load-older-turns {
+    display: block;
+    margin: 0 auto 0.75rem;
+    padding: 0.35rem 0.8rem;
+    border: 1px solid var(--chat-border);
+    border-radius: 1rem;
+    background: var(--bot-bubble);
+    color: var(--bot-text);
+    font-size: 0.8rem;
+    cursor: pointer;
+}
+
+#load-older-turns:hover:not(:disabled) {
+    border-color: var(--input-focus);
+}
+
+#load-older-turns:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
 /* --- 时间分隔条 --- */
 .chat-time-divider {
     display: flex;

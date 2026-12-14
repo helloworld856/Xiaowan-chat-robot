@@ -1,16 +1,13 @@
 <script setup lang="ts">
-import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue';
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import ChatComposer from './ChatComposer.vue';
-import MusicCard from './MusicCard.vue';
+import ChatMessagePart from './ChatMessagePart.vue';
 import {useChat} from '../composables/useChat.ts';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import type {ProfileInfo} from '../ts/api.ts';
 import {formatChatTimestamp, parseQuotedMessage, shouldShowTimeDivider} from '../ts/chat_format.ts';
 import type {ConfirmOptions} from '../ts/dialogs.ts';
-import type {Conversation, PersonaInfo, ToolPart} from '../ts/global_config.ts';
-import {renderMarkdown} from '../ts/markdown.ts';
-import {parseMusicToolPayload} from '../ts/music.ts';
-import type {MusicPayload} from '../ts/music.ts';
+import type {Conversation, PersonaInfo} from '../ts/global_config.ts';
 import type {Preferences} from '../ts/preferences.ts';
 
 const props = defineProps<{
@@ -48,6 +45,7 @@ let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 const codeCopyTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
 let observer: ResizeObserver | undefined;
 let scrollingToBottom = false;
+let lastScrollTop = 0;
 
 const musicPlayer = useMusicPlayer();
 
@@ -57,18 +55,16 @@ const chatState = useChat({
     confirmAction: options => props.confirmAction ? props.confirmAction(options) : Promise.resolve(''),
     onBusyChange: value => emit('busy-change', value),
     onMusicAction: command => musicPlayer.applyMusicAction(command),
+    getMusicState: () => musicPlayer.getMusicState(),
     scrollAfterRender,
 });
-
-function musicPayloadFor(part: ToolPart): MusicPayload | null {
-    if (part.status !== 'ok' || !part.output) return null;
-    return parseMusicToolPayload(part.output);
-}
 
 const {
     conversations,
     currentConversationId,
     loadingConversation,
+    hasMoreTurns,
+    loadingOlderTurns,
     turns,
     busy,
     isTyping,
@@ -86,6 +82,13 @@ const {
 const quote = chatState.quote ?? ref(null);
 const cancellable = chatState.cancellable ?? ref(false);
 const deletingConversation = chatState.deletingConversation ?? ref(false);
+
+// 切换会话时丢弃输入法尚未提交的文本。首轮保存获得会话 ID 时，输入框仍属于同一会话。
+watch(currentConversationId, (id, previous) => {
+    if (previous === null && id !== null && busy.value) return;
+    composerRevision.value++;
+    lastScrollTop = 0;
+}, {flush: 'sync'});
 
 const locked = computed(() =>
     busy.value || loadingConversation.value || deletingConversation.value || !props.ready || props.clearingHistory
@@ -126,20 +129,6 @@ const timeline = computed(() => {
     });
 });
 
-function formatToolStatus(status: ToolPart['status']): string {
-    if (status === 'running') return '运行中';
-    if (status === 'ok') return '已完成';
-    return '失败';
-}
-
-function formatToolArgs(args: Record<string, unknown>): string {
-    try {
-        return JSON.stringify(args ?? {}, null, 2);
-    } catch {
-        return '{}';
-    }
-}
-
 function prefersInstantScroll(): boolean {
     if (typeof globalThis.matchMedia !== 'function') return true;
     return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -157,6 +146,34 @@ function updateBottomButton() {
 
 function stopAutoScroll() {
     scrollingToBottom = false;
+}
+
+async function loadEarlierMessages() {
+    const box = chatBox.value;
+    if (!box || !hasMoreTurns.value || loadingOlderTurns.value || loadingConversation.value) return;
+    // 记录原首条消息的位置。流式回复同时增长时，用总高度差会让阅读位置跳动。
+    const anchor = box.querySelector<HTMLElement>('.user_message');
+    if (!anchor) return;
+    stopAutoScroll();
+    lastScrollTop = box.scrollTop;
+    const offset = anchor.offsetTop;
+    if (!await chatState.loadOlderTurns()) return;
+    await nextTick();
+    if (box !== chatBox.value || !box.contains(anchor)) return;
+    box.scrollTo({top: lastScrollTop + anchor.offsetTop - offset, behavior: 'instant'});
+    lastScrollTop = box.scrollTop;
+    updateBottomButton();
+}
+
+function handleChatScroll() {
+    const box = chatBox.value;
+    if (!box) return;
+    const upwards = box.scrollTop < lastScrollTop;
+    lastScrollTop = box.scrollTop;
+    updateBottomButton();
+    if (upwards && !scrollingToBottom && box.scrollTop < 72 && hasMoreTurns.value) {
+        void loadEarlierMessages();
+    }
 }
 
 function scrollToBottom() {
@@ -507,7 +524,7 @@ defineExpose({loadConversations, clearHistory, reset});
 
         <main class="chat-layout" aria-label="Agent 工作台">
             <div id="chat-container">
-                <div id="chatBox" ref="chatBox" @scroll.passive="updateBottomButton" @wheel.passive="stopAutoScroll"
+                <div id="chatBox" ref="chatBox" @scroll.passive="handleChatScroll" @wheel.passive="stopAutoScroll"
                     @pointerdown="stopAutoScroll" @keydown="stopAutoScroll" @click="onChatBoxClick">
                     <div v-if="loadingConversation && turns.length === 0" id="chat-loading-turns"
                         class="chat-empty-state" role="status">
@@ -521,6 +538,10 @@ defineExpose({loadConversations, clearHistory, reset});
                         <p class="chat-empty-subtitle">提出你的问题或任务，我可以调用工具、检索信息并输出结构化解答。</p>
                     </div>
 
+                    <button v-if="hasMoreTurns" id="load-older-turns" type="button"
+                        :disabled="loadingOlderTurns || loadingConversation" @click="loadEarlierMessages">
+                        {{ loadingOlderTurns ? '正在加载…' : '加载更早的消息' }}
+                    </button>
                     <template v-for="{turn, divider, parsedUser} in timeline" :key="turn.id">
                         <div v-if="divider" class="chat-time-divider" role="separator" :aria-label="`对话时间 ${divider}`">
                             <span>{{ divider }}</span>
@@ -558,37 +579,12 @@ defineExpose({loadConversations, clearHistory, reset});
                                     :class="{'actions-visible': activeBubble === replyCardId(turn.id)}">
                                     <div :id="replyCardId(turn.id)" class="assistant_card"
                                         @click="onAssistantCardClick($event, replyCardId(turn.id))">
-                                        <template v-for="(part, partIndex) in turn.parts"
-                                            :key="part.type === 'tool' ? `tool-${part.id}` : `text-${partIndex}`">
-                                            <div v-if="part.type === 'text'"
-                                                :id="`${replyCardId(turn.id)}-part-${partIndex}`"
-                                                class="assistant-markdown md-body"
-                                                v-html="renderMarkdown(part.text)"></div>
-                                            <template v-else>
-                                                <details :id="`tool-card-${turn.id}-${part.id}`"
-                                                    class="tool-card" :data-status="part.status">
-                                                    <summary class="tool-card-summary">
-                                                        <span class="tool-card-chevron" aria-hidden="true"></span>
-                                                        <span class="tool-card-title">调用工具 · {{ part.name }}</span>
-                                                        <span class="tool-status-badge" :class="`is-${part.status}`">
-                                                            <span class="tool-status-dot" aria-hidden="true"></span>
-                                                            <span>{{ formatToolStatus(part.status) }}</span>
-                                                        </span>
-                                                    </summary>
-                                                    <div class="tool-card-body">
-                                                        <div class="tool-section">
-                                                            <div class="tool-section-label">参数</div>
-                                                            <pre class="tool-pre">{{ formatToolArgs(part.args) }}</pre>
-                                                        </div>
-                                                        <div v-if="part.output || part.status !== 'running'" class="tool-section">
-                                                            <div class="tool-section-label">输出</div>
-                                                            <pre class="tool-pre">{{ part.output || '（无输出）' }}</pre>
-                                                        </div>
-                                                    </div>
-                                                </details>
-                                                <MusicCard v-if="musicPayloadFor(part)" :payload="musicPayloadFor(part)!" />
-                                            </template>
-                                        </template>
+                                        <ChatMessagePart v-for="(part, partIndex) in turn.parts"
+                                            :key="part.type === 'tool' ? `tool-${part.id}` : `text-${partIndex}`"
+                                            :turn-index="turn.turnIndex"
+                                            :part="part" :part-id="part.type === 'tool'
+                                                ? `tool-card-${turn.id}-${part.id}`
+                                                : `${replyCardId(turn.id)}-part-${partIndex}`" />
                                         <div v-if="isAwaitingPostToolReply(turn.id, turn.parts)"
                                             class="assistant-step-pending" role="status" aria-label="正在根据工具结果生成回复">
                                             <span class="typing-dot"></span>

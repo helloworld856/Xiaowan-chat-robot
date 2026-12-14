@@ -1,8 +1,15 @@
 """Store personal model credentials separately from administrator configuration."""
 
+import asyncio
 import json
+from collections import OrderedDict
+from contextlib import ExitStack
+from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
+from time import monotonic
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.accounts.paths import UserDataPaths
@@ -17,6 +24,7 @@ from app.llm.catalog import (
 )
 from app.llm.public_endpoint import PublicEndpoint
 from app.llm.schemas import ApiKey, ModelSelection, ModelSettings
+from app.logger.account_logging import logger
 from app.utils.files import backup_provider_migration, protect_file, read_text, replace_json
 
 
@@ -73,15 +81,106 @@ class _LegacySettings(BaseModel):
     base_url: str | None = None
 
 
+@dataclass
+class _CachedAgents:
+    model: ActivePersonalModel
+    agents: tuple
+    last_used: float = 0
+    users: int = 0
+
+
+def _close_agents(agents: tuple) -> None:
+    """关闭工厂传给 OpenAI 模型的独立 HTTP 客户端，包括绑定工具前的底层模型。"""
+    async_clients = []
+    for agent in agents:
+        model = getattr(agent, 'bound', agent)
+        client = getattr(model, 'http_client', None)
+        if isinstance(client, httpx.Client):
+            try:
+                client.close()
+            except Exception as error:
+                logger.warning('personal model client close failed: %s', type(error).__name__)
+        client = getattr(model, 'http_async_client', None)
+        if isinstance(client, httpx.AsyncClient):
+            async_clients.append(client)
+
+    async def close_async():
+        for client in async_clients:
+            try:
+                await client.aclose()
+            except Exception as error:
+                logger.warning('personal model async client close failed: %s', type(error).__name__)
+
+    if async_clients:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(close_async())
+        else:
+            loop.create_task(close_async())
+
+
 class PersonalModelStore:
-    def __init__(self, root: Path | UserDataPaths, catalog: ModelCatalog | None = None):
+    def __init__(self, root: Path | UserDataPaths, catalog: ModelCatalog | None = None, *,
+                 max_cached_agents: int = 32, idle_timeout: float = 1800):
+        if max_cached_agents < 1 or not idle_timeout > 0:
+            raise ValueError('invalid model cache limits')
         self.paths = root if isinstance(root, UserDataPaths) else UserDataPaths(root)
         self.catalog = catalog or default_model_catalog()
-        self._agents = {}
+        self._agents: OrderedDict[int, _CachedAgents] = OrderedDict()
+        self._agents_lock = Lock()
+        self._max_cached_agents = max_cached_agents
+        self._idle_timeout = idle_timeout
+
+    # 账号锁保护文件与初始化，短时全局锁只维护缓存。退出锁后再回收网络资源。
+    def _drop(self, user_id: int, cleanup: ExitStack) -> None:
+        entry = self._agents.pop(user_id, None)
+        if entry is not None and not entry.users:
+            cleanup.callback(_close_agents, entry.agents)
+
+    def _prune(self, cleanup: ExitStack, *, reserve: int = 0) -> None:
+        cutoff = monotonic() - self._idle_timeout
+        for user_id, entry in list(self._agents.items()):
+            if entry.users:
+                continue
+            if len(self._agents) + reserve <= self._max_cached_agents and entry.last_used > cutoff:
+                break
+            self._drop(user_id, cleanup)
+
+    def _use(self, user_id: int, entry: _CachedAgents, scope: ExitStack | None):
+        entry.last_used = monotonic()
+        self._agents.move_to_end(user_id)
+        if scope is not None:
+            entry.users += 1
+            scope.callback(self._release, user_id, entry)
+        return entry.agents
+
+    def _release(self, user_id: int, entry: _CachedAgents) -> None:
+        with ExitStack() as cleanup, self._agents_lock:
+            entry.users -= 1
+            if self._agents.get(user_id) is entry:
+                self._use(user_id, entry, None)
+            elif not entry.users:
+                # 处理中账号切换或删除了模型，最后一个使用者负责关闭旧快照。
+                cleanup.callback(_close_agents, entry.agents)
+            self._prune(cleanup)
+
+    def _publish(self, user_id: int, model: ActivePersonalModel, agents: tuple,
+                 cleanup: ExitStack, scope: ExitStack | None = None):
+        with self._agents_lock:
+            self._drop(user_id, cleanup)
+            self._prune(cleanup, reserve=1)
+            entry = self._agents[user_id] = _CachedAgents(model, agents)
+            return self._use(user_id, entry, scope)
 
     def forget(self, user_id: int) -> None:
-        with self.paths.lock(user_id):
-            self._agents.pop(user_id, None)
+        with ExitStack() as cleanup, self.paths.lock(user_id), self._agents_lock:
+            self._drop(user_id, cleanup)
+
+    def close(self) -> None:
+        with ExitStack() as cleanup, self._agents_lock:
+            for user_id in list(self._agents):
+                self._drop(user_id, cleanup)
 
     def path_for(self, user_id: int) -> Path:
         return self.paths.file(user_id, 'model.json')
@@ -199,7 +298,7 @@ class PersonalModelStore:
                     for merchant, entry in self._read(user_id, persist=False).providers.items()}
 
     def update(self, user_id: int, model: PersonalModel, agents, *, checked: ActivePersonalModel | None = None) -> bool:
-        with self.paths.lock(user_id):
+        with ExitStack() as cleanup, self.paths.lock(user_id):
             settings = self._read(user_id, persist=False)
             resolved = self._resolve(model, settings)
             if resolved is None or (checked is not None and resolved != checked):
@@ -216,19 +315,25 @@ class PersonalModelStore:
             self.paths.ensure_directory(user_id)
             self._write(self.path_for(user_id), settings)
             # 文件写入成功后再替换本账号的代理缓存。
-            self._agents[user_id] = (resolved, agents)
+            self._publish(user_id, resolved, agents, cleanup)
             return True
 
-    def agents_for(self, user_id: int):
-        with self.paths.lock(user_id):
-            model = self._active(self._read(user_id, persist=True))
-            if model is None:
-                self._agents.pop(user_id, None)
-                return None
-            cached = self._agents.get(user_id)
-            # 配置变更时重建代理，缓存命中时复用原代理。
-            if cached is not None and cached[0] == model:
-                return cached[1]
+    def agents_for(self, user_id: int, *, scope: ExitStack | None = None):
+        """调用方传入本轮的 ExitStack，保证模型切换或淘汰不会中断在途调用。"""
+        with ExitStack() as cleanup, self.paths.lock(user_id):
+            try:
+                model = self._active(self._read(user_id, persist=True))
+            except (OSError, ValueError):
+                with self._agents_lock:
+                    self._drop(user_id, cleanup)
+                raise
+            with self._agents_lock:
+                self._prune(cleanup)
+                cached = self._agents.get(user_id)
+                if cached is not None and cached.model == model:
+                    return self._use(user_id, cached, scope)
+                self._drop(user_id, cleanup)
+                if model is None:
+                    return None
             agents = model.create_agents()
-            self._agents[user_id] = (model, agents)
-            return agents
+            return self._publish(user_id, model, agents, cleanup, scope)

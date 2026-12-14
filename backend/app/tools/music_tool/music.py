@@ -2,20 +2,20 @@
 from collections.abc import Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import random
 from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
 from app.logger.account_logging import log_event, logger
 from .client import (
     LocalTrackRecord,
-    count_matching_tracks,
+    TRACK_ID_PATTERN,
     get_music_dir,
+    get_music_index,
     is_valid_track_id,
-    lookup_track,
-    scan_local_tracks,
-    search_tracks,
 )
 
 
@@ -30,15 +30,24 @@ PLAYER_ACTION_LABELS = {
     'prev': '已切换到上一首',
     'stop': '已停止播放',
 }
+_NEXT_TERMS = ('下一首', '换一首', '换首歌', '换一首歌', '再换一首', '切歌', '换曲', 'next')
+_PREV_TERMS = ('上一首', 'prev')
 _GENERIC_TERMS = frozenset((
     '随机', '随机播放', '随机歌曲', '随机音乐', '随机一首',
     '随便', '随便放', '随便来一首', '随便一首', '随便播',
     '来一首', '来首歌', '来首音乐', '放首歌', '放一首歌', '播首歌',
     '听歌', '音乐', '歌曲', '全部', '所有', '列表', '曲库', '本地音乐', '本地曲库',
-    '换一首', '换首歌', '换一首歌', '再换一首', '再来一首', '下一首', '上一首',
-    '切歌', '另一首', '别的歌', '其他歌', '其他歌曲', '换曲',
-    'random', 'shuffle', 'music', 'song', 'songs', 'all', 'list', 'any', 'next',
+    *_NEXT_TERMS, *_PREV_TERMS, '再来一首', '另一首', '别的歌', '其他歌', '其他歌曲',
+    'random', 'shuffle', 'music', 'song', 'songs', 'all', 'list', 'any',
 ))
+
+
+def is_random_play(args: dict) -> bool:
+    query = args.get('query', '')
+    return (
+        not args.get('append') and not args.get('track_id')
+        and isinstance(query, str) and (not query.strip() or query.strip().lower() in _GENERIC_TERMS)
+    )
 
 
 @dataclass(frozen=True)
@@ -46,6 +55,35 @@ class MusicTurnContext:
     """当前会话已播放曲目轨迹（按时间升序，末项为最近播放）及是否存在多曲目歌单。"""
     recent_track_ids: tuple[str, ...] = ()
     has_active_playlist: bool = False
+    current_track_id: str | None = None
+
+
+class MusicPlayerState(BaseModel):
+    """聊天请求发出时的浏览器播放状态，不包含路径或整份歌单。"""
+    model_config = ConfigDict(strict=True, extra='forbid', frozen=True)
+
+    queue_size: int = Field(ge=0)
+    current_track_id: str | None = Field(pattern=TRACK_ID_PATTERN.pattern)
+
+    @model_validator(mode='after')
+    def validate_current_track(self):
+        if (self.queue_size == 0) != (self.current_track_id is None):
+            raise ValueError('当前曲目与队列长度不符')
+        return self
+
+
+_MUSIC_PLAYER_STATE: ContextVar[MusicPlayerState | None] = ContextVar(
+    'xiaowan_music_player_state', default=None,
+)
+
+
+@contextmanager
+def bind_music_player_state(state: MusicPlayerState | None):
+    token = _MUSIC_PLAYER_STATE.set(state)
+    try:
+        yield
+    finally:
+        _MUSIC_PLAYER_STATE.reset(token)
 
 
 _MUSIC_TURN_CONTEXT: ContextVar[MusicTurnContext | None] = ContextVar(
@@ -54,69 +92,70 @@ _MUSIC_TURN_CONTEXT: ContextVar[MusicTurnContext | None] = ContextVar(
 )
 
 
-def _record_played_id(recent_ids: list[str], track_id: str) -> None:
-    if not is_valid_track_id(track_id):
-        return
-    if track_id in recent_ids:
-        recent_ids.remove(track_id)
-    recent_ids.append(track_id)
+def _record_played_id(recent_ids: tuple[str, ...], track_id: str | None) -> tuple[str, ...]:
+    if not track_id:
+        return recent_ids
+    return tuple(tid for tid in recent_ids if tid != track_id) + (track_id,)
+
+
+def parse_music_payload(raw_output: str) -> dict | None:
+    if not raw_output or '"_xiaowan_music"' not in raw_output:
+        return None
+    try:
+        parsed = json.loads(raw_output)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict) or parsed.get('_xiaowan_music') is not True:
+        return None
+    if parsed.get('kind') not in ('search', 'play', 'playlist', 'control'):
+        return None
+    return parsed
+
+
+def apply_music_output(context: MusicTurnContext, payload: dict) -> MusicTurnContext:
+    """按播放器规则应用本轮指令。暂停和停止都保留队列。"""
+    kind = payload.get('kind')
+    if kind not in ('play', 'playlist'):
+        return context
+    command = payload.get('player_command')
+    command = command if isinstance(command, dict) else {}
+    tracks = command.get('tracks') or payload.get('tracks')
+    if kind == 'play' and isinstance(command.get('track'), dict):
+        tracks = [command['track']]
+    if not isinstance(tracks, list):
+        return context
+    ids = [t['id'] for t in tracks if isinstance(t, dict) and is_valid_track_id(t.get('id'))]
+    if not ids:
+        return context
+    if command.get('action') == 'enqueue' and context.current_track_id:
+        return replace(
+            context, has_active_playlist=context.has_active_playlist or ids[0] != context.current_track_id,
+        )
+    recent = context.recent_track_ids
+    if command.get('autoplay', True) is not False:
+        recent = _record_played_id(recent, ids[0])
+    return MusicTurnContext(recent, len(set(ids)) > 1, ids[0])
 
 
 def extract_music_turn_context(raw_outputs: Iterable[str]) -> MusicTurnContext:
-    recent_ids: list[str] = []
-    playlist_active = False
+    context = MusicTurnContext()
     for raw in raw_outputs:
-        if not raw or '"_xiaowan_music"' not in raw:
-            continue
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            continue
-        if not isinstance(parsed, dict) or parsed.get('_xiaowan_music') is not True:
-            continue
-
-        kind = parsed.get('kind')
-        cmd = parsed.get('player_command')
-        cmd_dict = cmd if isinstance(cmd, dict) else {}
-        action = cmd_dict.get('action')
-
-        if kind == 'play':
-            track = cmd_dict.get('track')
-            if not isinstance(track, dict):
-                tracks = parsed.get('tracks')
-                track = tracks[0] if isinstance(tracks, list) and tracks and isinstance(tracks[0], dict) else None
-            track_id = str(track.get('id', '')).strip() if isinstance(track, dict) else ''
-            if is_valid_track_id(track_id):
-                if action != 'enqueue':
-                    _record_played_id(recent_ids, track_id)
-                    playlist_active = False
-                elif not recent_ids:
-                    _record_played_id(recent_ids, track_id)
-        elif kind == 'playlist':
-            raw_tracks = cmd_dict.get('tracks')
-            if not isinstance(raw_tracks, list):
-                raw_tracks = parsed.get('tracks')
-            valid_ids: list[str] = []
-            if isinstance(raw_tracks, list):
-                for item in raw_tracks:
-                    tid = str(item.get('id', '')).strip() if isinstance(item, dict) else ''
-                    if is_valid_track_id(tid) and tid not in valid_ids:
-                        valid_ids.append(tid)
-            if valid_ids:
-                playlist_active = len(valid_ids) > 1
-                if cmd_dict.get('autoplay', True) is not False:
-                    _record_played_id(recent_ids, valid_ids[0])
-        elif kind == 'control' and action == 'stop':
-            playlist_active = False
-
+        payload = parse_music_payload(raw)
+        if payload is not None:
+            context = apply_music_output(context, payload)
+    # 用户也可点击历史卡片或在另一个会话切歌，因此当前队列以本次请求为准。
+    state = _MUSIC_PLAYER_STATE.get()
+    if state is None:
+        return context
     return MusicTurnContext(
-        recent_track_ids=tuple(recent_ids),
-        has_active_playlist=playlist_active,
+        recent_track_ids=_record_played_id(context.recent_track_ids, state.current_track_id),
+        has_active_playlist=state.queue_size > 1,
+        current_track_id=state.current_track_id,
     )
 
 
 @contextmanager
-def bind_music_turn_context(context: MusicTurnContext):
+def bind_music_turn_context(context: MusicTurnContext | None):
     token = _MUSIC_TURN_CONTEXT.set(context)
     try:
         yield
@@ -125,7 +164,7 @@ def bind_music_turn_context(context: MusicTurnContext):
 
 
 def _pick_random_track(
-    all_tracks: list[LocalTrackRecord],
+    all_tracks: tuple[LocalTrackRecord, ...],
     recent_track_ids: tuple[str, ...],
 ) -> LocalTrackRecord:
     if len(all_tracks) <= 1 or not recent_track_ids:
@@ -182,13 +221,15 @@ def search_music(query: str = '', limit: int = DEFAULT_SEARCH_LIMIT, offset: int
     if offset < 0:
         offset = 0
 
-    all_tracks = scan_local_tracks()
+    index = get_music_index()
+    all_tracks = index.records
     if not all_tracks:
         return _empty_library_hint()
 
     list_all = not keyword or keyword.lower() in _GENERIC_TERMS
-    total = len(all_tracks) if list_all else count_matching_tracks(keyword)
-    records = all_tracks[offset:offset + limit] if list_all else search_tracks(keyword, limit=limit, offset=offset)
+    matches = all_tracks if list_all else index.matching_tracks(keyword)
+    total = len(matches)
+    records = matches[offset:offset + limit]
     if not records:
         if offset > 0 and total > 0:
             return f'已经到底了（共 {total} 首曲目）。'
@@ -215,27 +256,32 @@ def play_music(query: str = '', track_id: str = '', append: bool = False) -> str
         log_event('tool_failure', tool='play_music', reason='invalid_query')
         return '搜索关键词过长，请控制在 100 个字符以内。'
 
-    all_tracks = scan_local_tracks()
-    if not all_tracks:
-        return _empty_library_hint()
-
     ctx = _MUSIC_TURN_CONTEXT.get()
     recent_ids = ctx.recent_track_ids if ctx is not None else ()
+    if ctx and ctx.has_active_playlist and not cleaned_id and not append:
+        if cleaned_query.lower() in _NEXT_TERMS:
+            return control_player('next')
+        if cleaned_query.lower() in _PREV_TERMS:
+            return control_player('prev')
 
-    record = lookup_track(cleaned_id) if cleaned_id else None
-    if record is None:
-        is_random = not cleaned_query or cleaned_query.lower() in _GENERIC_TERMS
-        if is_random:
-            if len(all_tracks) == 1 and all_tracks[0].id in recent_ids and not append:
-                only = all_tracks[0]
-                return f'本地音乐库目前只有 1 首歌曲（《{only.title}》- {only.artist}），暂无其他歌曲可切换。'
-            record = _pick_random_track(all_tracks, recent_ids)
-        else:
-            matches = search_tracks(cleaned_query, limit=1)
-            record = matches[0] if matches else None
+    index = get_music_index()
+    all_tracks = index.records
+    if cleaned_id:
+        record = index.lookup(cleaned_id)
+    elif not all_tracks:
+        return _empty_library_hint()
+    elif cleaned_query and cleaned_query.lower() not in _GENERIC_TERMS:
+        matches = index.matching_tracks(cleaned_query)
+        record = index.lookup(matches[0].id) if matches else None
+    else:
+        if len(all_tracks) == 1 and all_tracks[0].id in recent_ids and not append:
+            only = all_tracks[0]
+            return f'本地音乐库目前只有 1 首歌曲（《{only.title}》- {only.artist}），暂无其他歌曲可切换。'
+        record = index.lookup(_pick_random_track(all_tracks, recent_ids).id)
 
     if record is None:
-        return f'本地音乐库中未找到「{cleaned_query or cleaned_id}」（当前曲库共 {len(all_tracks)} 首）。'
+        target = cleaned_id or cleaned_query or '所选曲目'
+        return f'本地音乐库中未找到可播放的「{target}」，请重新选曲。'
 
     track = record.public_dict()
     action = 'enqueue' if append else 'play_track'
@@ -252,7 +298,8 @@ def play_music(query: str = '', track_id: str = '', append: bool = False) -> str
 def create_playlist(title: str, queries: list[str] | None = None, autoplay: bool = True) -> str:
     logger.info('调用本地歌单创建工具...')
     cleaned_title = title.strip()[:60] or '本地音乐歌单'
-    all_tracks = scan_local_tracks()
+    index = get_music_index()
+    all_tracks = index.records
     if not all_tracks:
         return _empty_library_hint()
 
@@ -267,7 +314,7 @@ def create_playlist(title: str, queries: list[str] | None = None, autoplay: bool
         for item_query in cleaned_queries:
             if len(item_query) > 100:
                 continue
-            for record in search_tracks(item_query, limit=3):
+            for record in index.matching_tracks(item_query)[:3]:
                 if record.id not in seen_ids:
                     seen_ids.add(record.id)
                     collected.append(record.public_dict())

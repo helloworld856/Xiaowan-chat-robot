@@ -162,6 +162,53 @@ class ConversationStorageTests(unittest.TestCase):
         self.assertIsNone(get_conversation_detail(self.pool.connection, 1, conv_a1['id']))
         self.assertEqual([c['id'] for c in list_conversations(self.pool.connection, 2)], [conv_b1['id']])
 
+    def test_long_history_pages_backwards_without_losing_newest_or_duplicating_turns(self):
+        _, conv, _ = create_conversation_with_turn(self.pool.connection, 1, '长会话', make_turn(0, 'first'))
+        with closing(sqlite3.connect(self.pool.path)) as db:
+            db.executemany(
+                "INSERT INTO conversation_turns VALUES (?, 1, ?, 'user', 'answer', '[]', ?)",
+                ((conv['id'], i, i) for i in range(1, 2001)),
+            )
+            db.commit()
+        latest = get_conversation_detail(self.pool.connection, 1, conv['id'])
+        self.assertEqual([t['turn_index'] for t in latest['turns']], list(range(1951, 2001)))
+        self.assertTrue(latest['has_more'])
+        older = get_conversation_detail(self.pool.connection, 1, conv['id'], before_turn=1951)
+        self.assertEqual([t['turn_index'] for t in older['turns']], list(range(1901, 1951)))
+        first = get_conversation_detail(self.pool.connection, 1, conv['id'], before_turn=50)
+        self.assertEqual([t['turn_index'] for t in first['turns']], list(range(50)))
+        self.assertFalse(first['has_more'])
+        self.assertIsNone(get_conversation_detail(self.pool.connection, 2, conv['id'], before_turn=50))
+
+    def test_tokenizer_only_sees_new_turns_and_updated_summary(self):
+        from app.chat.workflow import _estimate_context_tokens
+
+        _, conv, memory = create_conversation_with_turn(self.pool.connection, 1, '计数', make_turn(0, 'A', 'B'))
+        encoded = []
+
+        def measure(text):
+            encoded.append(text)
+            return len(text)
+
+        with patch('app.chat.workflow.count_tokens', side_effect=measure):
+            self.assertEqual(_estimate_context_tokens(memory), 7)
+            memory.record_turn(make_turn(1, 'CD', 'E'))
+            self.assertEqual(_estimate_context_tokens(memory), 15)
+            self.assertEqual(encoded, ['A\nB', 'CD\nE'])
+            memory.compress_history(SimpleNamespace(invoke=lambda _: SimpleNamespace(content='摘要')))
+            self.assertEqual(_estimate_context_tokens(memory), 10)
+            self.assertEqual(_estimate_context_tokens(memory), 10)
+            self.assertEqual(encoded, ['A\nB', 'CD\nE', '摘要'])
+            # 重新读取时即使轮次编号相同，也必须以数据库里的内容为准。
+            with closing(sqlite3.connect(self.pool.path)) as db:
+                db.execute("UPDATE conversation_turns SET answer = 'EFG' WHERE turn_index = 1")
+                db.commit()
+            memory.mark_stale()
+            memory.refresh_if_needed()
+            self.assertEqual(_estimate_context_tokens(memory), 12)
+            detail = get_conversation_detail(self.pool.connection, 1, conv['id'])
+            self.assertEqual(set(detail['turns'][1]), {'turn_index', 'user', 'answer', 'parts', 'created_at'})
+
     def test_rolling_compression_summarizes_oldest_turns_while_preserving_full_ui_turns(self):
         prompts = []
 
@@ -246,6 +293,10 @@ class ConversationsAPITests(unittest.IsolatedAsyncioTestCase):
             detail = await client.get(f"/conversations/{conv_a['id']}")
             self.assertEqual(detail.status_code, 200)
             self.assertEqual(detail.json()['turns'][0]['user'], 'A 问题')
+            self.assertFalse(detail.json()['has_more'])
+            before = await client.get(f"/conversations/{conv_a['id']}?before_turn=0")
+            self.assertEqual(before.json()['turns'], [])
+            self.assertEqual((await client.get(f"/conversations/{conv_a['id']}?before_turn=-1")).status_code, 422)
 
             self.assertEqual((await client.get(f"/conversations/{conv_b['id']}")).status_code, 404)
             self.assertEqual((await client.patch(f"/conversations/{conv_a['id']}", json={'title': '   '})).status_code, 422)

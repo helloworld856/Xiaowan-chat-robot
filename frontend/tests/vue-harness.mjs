@@ -91,7 +91,7 @@ const renderer = createRenderer({
     }
 });
 
-export function mountComponent(file, {imports = {}, props = {}} = {}) {
+export function compileComponent(file, imports = {}) {
     const source = readFileSync(file, 'utf8');
     const {descriptor, errors} = parse(source, {filename: file.pathname});
     assert.deepEqual(errors, []);
@@ -99,7 +99,11 @@ export function mountComponent(file, {imports = {}, props = {}} = {}) {
         id: 'component-test', inlineTemplate: true,
         templateOptions: {compilerOptions: {hoistStatic: false}}
     }).content;
-    const component = compileModule(script, imports).default;
+    return compileModule(script, imports);
+}
+
+export function mountComponent(file, {imports = {}, props = {}} = {}) {
+    const component = compileComponent(file, imports).default;
     const root = new Element('root');
     const componentRef = ref();
     const wrapper = {

@@ -1,9 +1,14 @@
 from .music import (
+    MusicPlayerState,
     MusicTurnContext,
+    apply_music_output,
+    bind_music_player_state,
     bind_music_turn_context,
     control_player,
     create_playlist,
     extract_music_turn_context,
+    is_random_play,
+    parse_music_payload,
     play_music,
     search_music,
 )
@@ -15,9 +20,14 @@ from .music_spec import (
 )
 
 __all__ = [
+    'MusicPlayerState',
     'MusicTurnContext',
+    'apply_music_output',
+    'bind_music_player_state',
     'bind_music_turn_context',
     'extract_music_turn_context',
+    'is_random_play',
+    'parse_music_payload',
     'search_music',
     'play_music',
     'create_playlist',
