@@ -288,7 +288,7 @@ function reset() {
     modelOperation.value = null;
     merchant.value = 'deepseek';
     setProvider();
-    preferenceDraft.value = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard'};
+    preferenceDraft.value = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off'};
     preferencesDisabled.value = true;
     if (historyOperation.value === 'clearing') emit('clearing-history', false);
     historyOperation.value = 'idle';
@@ -340,31 +340,43 @@ defineExpose({open, load, reset});
                     <form id="preferences-form" @submit.prevent="savePreferences">
                         <fieldset id="preferences-fields" :disabled="preferencesDisabled">
                             <legend>偏好</legend>
-                            <label class="preference-row" for="theme-select">
-                                <span>主题</span>
-                                <select id="theme-select" v-model="preferenceDraft.theme" class="settings-select">
+                            <div class="preference-row">
+                                <span id="theme-label">主题</span>
+                                <select id="theme-select" v-model="preferenceDraft.theme" class="settings-select" aria-labelledby="theme-label">
                                     <option value="theme0">默认白</option>
                                     <option value="theme1">海阔天空</option>
                                     <option value="theme2">夏日海岸</option>
                                     <option value="theme3">樱雨绵绵</option>
                                     <option value="theme4">晚风夜色</option>
                                 </select>
-                            </label>
-                            <label class="preference-row" for="chat-font-size">
-                                <span>聊天字号</span>
-                                <select id="chat-font-size" v-model="preferenceDraft.chat_font_size" class="settings-select">
+                            </div>
+                            <div class="preference-row">
+                                <span id="scene-label">背景动效</span>
+                                <select id="scene-select" v-model="preferenceDraft.scene" class="settings-select" aria-labelledby="scene-label">
+                                    <option value="off">关闭</option>
+                                    <option value="dawn">花瓣</option>
+                                    <option value="day">浮光</option>
+                                    <option value="sunset">流萤</option>
+                                    <option value="stars">星光</option>
+                                    <option value="rain">细雨</option>
+                                    <option value="snow">飘雪</option>
+                                </select>
+                            </div>
+                            <div class="preference-row">
+                                <span id="chat-font-size-label">聊天字号</span>
+                                <select id="chat-font-size" v-model="preferenceDraft.chat_font_size" class="settings-select" aria-labelledby="chat-font-size-label">
                                     <option value="small">小</option>
                                     <option value="standard">标准</option>
                                     <option value="large">大</option>
                                 </select>
-                            </label>
-                            <label class="preference-row" for="send-shortcut">
-                                <span>发送快捷键</span>
-                                <select id="send-shortcut" v-model="preferenceDraft.send_shortcut" class="settings-select">
+                            </div>
+                            <div class="preference-row">
+                                <span id="send-shortcut-label">发送快捷键</span>
+                                <select id="send-shortcut" v-model="preferenceDraft.send_shortcut" class="settings-select" aria-labelledby="send-shortcut-label">
                                     <option value="enter">Enter 发送</option>
                                     <option value="ctrl_enter">Ctrl+Enter 发送</option>
                                 </select>
-                            </label>
+                            </div>
                             <button type="submit" id="save-preferences" class="settings-button settings-section-action">保存偏好</button>
                         </fieldset>
                     </form>

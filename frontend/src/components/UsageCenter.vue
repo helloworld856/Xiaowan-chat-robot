@@ -96,10 +96,10 @@ function reset() {
     byDate.value = false;
 }
 
-function open(target: Tab = 'usage', id = '') {
+function open(target: Tab = 'usage') {
     if (!dialog.value || saving.value || (!props.isAdmin && target === 'admin')) return;
     tab.value = target;
-    accountId.value = props.isAdmin ? id : '';
+    accountId.value = '';
     model.value = '';
     if (!dialog.value.open) dialog.value.showModal();
     return load();
@@ -124,10 +124,6 @@ defineExpose({open, reset});
         @cancel.prevent="!saving && reset()">
         <header class="uc-heading">
             <h2 id="usage-title">{{ tab === 'usage' ? '用量统计' : '管理员控制台' }}</h2>
-            <button v-if="isAdmin" id="usage-admin" type="button" class="uc-link" :disabled="saving"
-                @click="open(tab === 'usage' ? 'admin' : 'usage')">
-                {{ tab === 'usage' ? '管理员控制台' : '用量统计' }}
-            </button>
             <button id="usage-refresh" class="uc-icon" type="button" aria-label="刷新" title="刷新"
                 :disabled="loading || saving" @click="load(true)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>
@@ -165,8 +161,7 @@ defineExpose({open, reset});
                 {{ loadError }} <button type="button" class="uc-link" @click="load(true)">重试</button>
             </div>
             <AdminPanel v-else-if="tab === 'admin' && isAdmin && overview" :overview="overview"
-                :show-alert="showAlert" :confirm-action="confirmAction" @saving="saving = $event"
-                @usage="open('usage', String($event))" />
+                :show-alert="showAlert" :confirm-action="confirmAction" @saving="saving = $event" />
             <template v-else-if="report && summary && totals">
                 <div id="usage-quota" class="uc-line uc-muted">
                     <span>今日已用（全部模型） <strong>{{ count(report.used_today) }}</strong>

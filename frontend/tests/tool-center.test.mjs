@@ -38,6 +38,7 @@ function harness(t, {get, put} = {}) {
 test('tool switches save by registered name and support disabling every tool', async t => {
     const app = harness(t);
     await app.session.open();
+    assert.doesNotMatch(app.element('tool-center').text, /选择允许小晚调用的工具|设置仅对当前账号生效/);
     assert.match(app.element('tool-center').text, /计算器.*数学表达式/);
     assert.equal(app.element('tool-calculate').props['aria-checked'], true);
     assert.equal(app.element('tool-get_weather').props['aria-checked'], false);

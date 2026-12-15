@@ -26,6 +26,7 @@ export interface ChatTurn {
 }
 
 interface ChatOptions {
+    onLocalCommand?: (body: string) => boolean;
     canSend: () => boolean;
     showAlert: (message: string) => void;
     confirmAction?: (options: ConfirmOptions) => Promise<string | null>;
@@ -585,6 +586,10 @@ export function useChat(options: ChatOptions) {
         if (busy.value || loadingConversation.value || deletingConversation.value || !options.canSend()) return;
         const body = draft.value.trim();
         if (!body) return;
+        if (!quote.value && options.onLocalCommand?.(body)) {
+            draft.value = '';
+            return;
+        }
         const composed = buildQuotedInput(body, quote.value);
         const limit = inputLimits.max_message_chars;
         if (composed.length > limit && [...composed].length > limit) {

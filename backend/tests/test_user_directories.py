@@ -130,7 +130,8 @@ class UserDirectoryTests(unittest.TestCase):
     def test_preferences_survive_reload_and_remain_account_scoped(self):
         self.store.ensure(self.admin)
         self.store.prepare_new(self.member)
-        saved = {'send_shortcut': 'ctrl_enter', 'theme': 'theme2', 'chat_font_size': 'large'}
+        saved = {'send_shortcut': 'ctrl_enter', 'theme': 'theme2', 'chat_font_size': 'large',
+                 'scene': 'stars'}
         self.store.preferences.update(self.member.id, Preferences(**saved))
         reloaded = UserDirectoryStore(ProfileStore(self.root / 'users'), self.legacy)
         self.assertEqual(reloaded.preferences.get(self.member.id).model_dump(), saved)
@@ -139,6 +140,18 @@ class UserDirectoryTests(unittest.TestCase):
                          saved)
         self.store.preferences.path_for(self.admin.id).write_text('{"send_shortcut":"ctrl_enter"}', encoding='utf-8')
         self.assertEqual(reloaded.preferences.get(self.admin.id), Preferences(send_shortcut='ctrl_enter'))
+
+    def test_retired_automatic_scene_preserves_other_preferences_and_manual_effects(self):
+        self.store.prepare_new(self.member)
+        path = self.store.preferences.path_for(self.member.id)
+        other = {'send_shortcut': 'ctrl_enter', 'theme': 'theme3', 'chat_font_size': 'large'}
+        for old, expected in (('auto', 'off'), ('snow', 'snow')):
+            with self.subTest(scene=old):
+                path.write_text(json.dumps({**other, 'scene': old, 'scene_city': '苏州'}), encoding='utf-8')
+                loaded = self.store.preferences.get(self.member.id)
+                self.assertEqual(loaded.model_dump(), {**other, 'scene': expected})
+                self.store.preferences.update(self.member.id, loaded)
+                self.assertNotIn('scene_city', json.loads(path.read_text(encoding='utf-8')))
 
     def test_legacy_lookup_does_not_block_or_overwrite_a_concurrent_save(self):
         updated = Preferences(send_shortcut='ctrl_enter')

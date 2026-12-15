@@ -65,6 +65,7 @@ function startupHarness(t, loadPersona = async () => persona, savedPreferences =
         imports: {
             './components/AccountMenu.vue': {__esModule: true, default: component('test-menu', reset, props => props.displayName)},
             './components/MusicCenter.vue': {__esModule: true, default: component('test-music', reset)},
+            './components/SceneLayer.vue': {__esModule: true, default: component('test-scene', empty)},
             './components/ToolCenter.vue': {__esModule: true, default: component('test-tools', reset)},
             './components/UsageCenter.vue': {__esModule: true, default: component('test-usage', reset)},
             './components/AppDialogs.vue': {__esModule: true, default: component('test-alerts', () => ({

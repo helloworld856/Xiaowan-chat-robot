@@ -28,9 +28,9 @@
 .tools-head h2 { font-size: 18px; font-weight: 600; }
 .tools-close { display: grid; place-items: center; width: 36px; height: 36px; margin-right: -8px; }
 .tools-body { padding: 2px var(--tools-pad) 14px; overflow-y: auto; overscroll-behavior: contain; }
-.tools-intro, .tools-status, .tools-summary { color: var(--code-muted); font-size: 13px; line-height: 1.6; }
+.tools-status, .tools-summary { color: var(--code-muted); font-size: 13px; line-height: 1.6; }
 .tools-status { margin-top: 16px; }
-.tools-summary { margin-top: 12px; border-bottom: 1px solid var(--code-border); font-variant-numeric: tabular-nums; }
+.tools-summary { border-bottom: 1px solid var(--code-border); font-variant-numeric: tabular-nums; }
 #tool-center :is(#tools-toggle-all, #tools-retry) { min-height: 40px; font-size: 13px; color: var(--select-accent); }
 #tool-center :is(#tools-toggle-all, #tools-retry):enabled:hover { text-decoration: underline; }
 .tools-item {

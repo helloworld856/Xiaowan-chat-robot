@@ -133,25 +133,30 @@
 }
 
 .assistant-bubble-wrap {
-    flex: 1;
     max-width: min(90%, 48rem);
 }
 
-.user_bubble {
+/* 两侧气泡共用尺寸，靠近各自头像的上角使用小圆角。 */
+.user_bubble,
+.assistant_card {
     min-width: 0;
     margin-top: 0.1rem;
     padding: 0.55rem 0.85rem;
-    background: var(--user-bubble);
-    color: var(--user-text);
-    border-radius: 16px 6px 16px 16px;
+    border-radius: 16px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
     font-size: var(--chat-font-size, 1rem);
     line-height: 1.65;
     overflow-wrap: anywhere;
-    white-space: pre-wrap;
 }
 
-html.theme0 .user_bubble { box-shadow: none; }
+html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
+
+.user_bubble {
+    background: var(--user-bubble);
+    color: var(--user-text);
+    border-top-right-radius: 6px;
+    white-space: pre-wrap;
+}
 
 /* 引用内容块 */
 .bubble-quote {
@@ -253,7 +258,7 @@ html.theme0 .user_bubble { box-shadow: none; }
 }
 
 /* ============================
-   助手宽卡片（左侧，无微信三角）
+   助手气泡（左侧，宽度随内容自适应）
    ============================ */
 .assistant_message {
     flex-direction: column;
@@ -264,24 +269,17 @@ html.theme0 .user_bubble { box-shadow: none; }
     display: flex;
     align-items: flex-start;
     width: 100%;
-    gap: 0.6rem;
+    gap: 0.55rem;
 }
 
 .assistant_card {
     display: flex;
     flex-direction: column;
     gap: 0.65rem;
-    min-width: 0;
     width: 100%;
-    margin-top: 0.08rem;
-    padding: 0.75rem 1rem;
     background: var(--bot-bubble);
     color: var(--bot-text);
-    border: 1px solid var(--chat-border);
-    border-radius: 14px;
-    font-size: var(--chat-font-size, 1rem);
-    line-height: 1.68;
-    overflow-wrap: anywhere;
+    border-top-left-radius: 6px;
 }
 
 .assistant-stream-error {
@@ -726,13 +724,9 @@ html.theme0 .user_bubble { box-shadow: none; }
         max-width: 100%;
     }
 
-    .user_bubble {
-        padding-inline: 0.7rem;
-        font-size: var(--chat-font-size, 0.9375rem);
-    }
-
+    .user_bubble,
     .assistant_card {
-        padding: 0.65rem 0.8rem;
+        padding-inline: 0.7rem;
         font-size: var(--chat-font-size, 0.9375rem);
     }
 

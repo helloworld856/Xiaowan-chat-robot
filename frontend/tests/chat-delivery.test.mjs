@@ -19,6 +19,7 @@ class ChatNotStartedError extends Error {
 }
 
 function createChatHarness({
+    onLocalCommand,
     chatStreamAPI = async () => {},
     cancelChatAPI = async () => ({ok: true, cancelled: true}),
     listConversationsAPI = async () => ({conversations: []}),
@@ -56,6 +57,7 @@ function createChatHarness({
     });
 
     const state = mod.useChat({
+        onLocalCommand,
         canSend: () => true,
         showAlert: msg => alerts.push(msg),
         confirmAction,
@@ -74,6 +76,24 @@ function createChatHarness({
         },
     };
 }
+
+test('local effects clear the draft without sending or saving, quoted commands remain messages', async () => {
+    const sent = [];
+    const chat = createChatHarness({
+        onLocalCommand: text => text === '/烟花',
+        chatStreamAPI: async text => sent.push(text),
+    });
+    chat.draft.value = ' /烟花 ';
+    await chat.sendMessage();
+    assert.equal(chat.draft.value, '');
+    assert.equal(chat.turns.value.length, 0);
+    assert.equal(sent.length, 0);
+    chat.quote.value = {speaker: '小晚', text: '你想聊什么？'};
+    chat.draft.value = '/烟花';
+    await chat.sendMessage();
+    assert.equal(sent.length, 1);
+    assert.match(sent[0], /你想聊什么/);
+});
 
 function page(id, indices, has_more = false) {
     return {

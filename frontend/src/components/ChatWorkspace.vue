@@ -12,6 +12,7 @@ import type {Preferences} from '../ts/preferences.ts';
 
 const props = defineProps<{
     ready: boolean;
+    handleCommand?: (text: string) => boolean;
     shortcut: Preferences['send_shortcut'];
     profile: ProfileInfo | null;
     persona: PersonaInfo | null;
@@ -50,6 +51,7 @@ let lastScrollTop = 0;
 const musicPlayer = useMusicPlayer();
 
 const chatState = useChat({
+    onLocalCommand: text => props.handleCommand?.(text) ?? false,
     canSend: () => props.ready && !props.clearingHistory,
     showAlert: message => props.showAlert(message),
     confirmAction: options => props.confirmAction ? props.confirmAction(options) : Promise.resolve(''),

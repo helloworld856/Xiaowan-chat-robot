@@ -92,7 +92,6 @@ defineExpose({open, reset});
                 </button>
             </header>
             <div class="tools-body">
-                <p class="tools-intro">选择允许小晚调用的工具。设置仅对当前账号生效。</p>
                 <p v-if="loading" role="status" class="tools-status">正在读取工具设置…</p>
                 <template v-else-if="tools.length">
                     <p v-if="warning" role="alert" class="tools-status">{{ warning }}</p>

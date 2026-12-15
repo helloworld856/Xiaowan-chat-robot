@@ -1,5 +1,6 @@
 """账号文件中的偏好，以及旧版快捷键表的迁移兼容。"""
 
+import json
 from pathlib import Path
 from typing import Literal
 
@@ -18,6 +19,7 @@ class Preferences(BaseModel):
     send_shortcut: Literal['enter', 'ctrl_enter'] = 'enter'
     theme: ThemeChoice = 'theme0'
     chat_font_size: Literal['small', 'standard', 'large'] = 'standard'
+    scene: Literal['off', 'dawn', 'day', 'sunset', 'stars', 'rain', 'snow'] = 'off'
 
 
 # 旧版 MySQL 表供缺少偏好文件的账号导入快捷键。
@@ -50,7 +52,13 @@ class FilePreferencesStore:
 
     @staticmethod
     def read_file(path: Path) -> Preferences:
-        return Preferences.model_validate_json(read_text(path))
+        data = json.loads(read_text(path))
+        # 仅在读取旧文件时兼容已移除的自动动效，保留其余偏好。
+        if isinstance(data, dict):
+            data.pop('scene_city', None)
+            if data.get('scene') == 'auto':
+                data['scene'] = 'off'
+        return Preferences.model_validate(data)
 
     def ensure(self, user_id: int, defaults: Preferences | None = None) -> None:
         path = self.path_for(user_id)

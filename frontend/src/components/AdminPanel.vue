@@ -10,7 +10,7 @@ const props = defineProps<{
     showAlert: (message: string) => void;
     confirmAction: (options: ConfirmOptions) => Promise<string | null>;
 }>();
-const emit = defineEmits<{saving: [value: boolean]; usage: [accountId: number]}>();
+const emit = defineEmits<{saving: [value: boolean]}>();
 const accounts = ref([...props.overview.accounts]);
 const prices = ref([...props.overview.prices]);
 const pricing = ref(false);
@@ -169,7 +169,6 @@ function savePrice(price: Price, clear = false) {
                         <small>今日已用 / 每日额度</small>
                     </div>
                     <div class="uc-actions">
-                        <button type="button" class="uc-link" :disabled="busy" @click="emit('usage', account.id)">用量</button>
                         <button :id="'admin-edit-' + account.id" type="button" class="uc-link" :disabled="busy"
                             @click="edit(account)">设置额度</button>
                         <button v-if="account.role !== 'admin'" :id="'admin-toggle-' + account.id" type="button"

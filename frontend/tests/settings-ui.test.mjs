@@ -5,7 +5,7 @@ import {compileModule, mountComponent, nextTick as tick} from './vue-harness.mjs
 
 const file = new URL('../src/components/SettingsDialog.vue', import.meta.url);
 const dialogs = compileModule(readFileSync(new URL('../src/ts/dialogs.ts', import.meta.url), 'utf8'));
-const defaults = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard'};
+const defaults = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off'};
 
 function mount(api = {}, props = {}) {
     const preferences = {...defaults};
@@ -44,9 +44,50 @@ function saved(preferences = defaults, model = null) {
 
 const pending = () => Promise.withResolvers();
 
+test('theme colours and background effects can be changed independently', async () => {
+    let savedPreferences = {...defaults, theme: 'theme3', scene: 'stars'};
+    const {session, act, element, select} = mount({settingsAPI: async value => {
+        if (value) savedPreferences = value;
+        return saved(savedPreferences);
+    }});
+    await session.load();
+    await session.open();
+    await tick();
+    assert.match(element('preferences-form').text, /背景动效/);
+    assert.equal(element('scene-select').value, 'stars');
+    select('scene-select', 'rain');
+    await act('preferences-form', 'submit');
+    assert.equal(savedPreferences.theme, 'theme3');
+    assert.equal(savedPreferences.scene, 'rain');
+    select('theme-select', 'theme4');
+    await act('preferences-form', 'submit');
+    assert.equal(savedPreferences.theme, 'theme4');
+    assert.equal(savedPreferences.scene, 'rain');
+    select('scene-select', 'off');
+    await act('preferences-form', 'submit');
+    assert.deepEqual(savedPreferences, {...defaults, theme: 'theme4'});
+});
+
+test('the background picker only offers off and the six manual effects', () => {
+    const {element} = mount();
+    assert.deepEqual(element('scene-select').options.map(option => option.value),
+        ['off', 'dawn', 'day', 'sunset', 'stars', 'rain', 'snow']);
+    assert.doesNotMatch(element('preferences-form').text, /自动切换|天气城市/);
+});
+
+test('preference controls keep accessible names without making the whole row clickable', () => {
+    const {element} = mount();
+    for (const [id, text] of [['theme-select', '主题'], ['scene-select', '背景动效'],
+        ['chat-font-size', '聊天字号'], ['send-shortcut', '发送快捷键']]) {
+        const control = element(id);
+        assert.notEqual(control.parent.tag, 'label');
+        assert.equal(element(control.props['aria-labelledby']).text, text);
+    }
+});
+
 test('preference drafts apply only after a successful save and reopen from the committed values', async () => {
     const saves = [];
-    const loaded = {send_shortcut: 'ctrl_enter', theme: 'theme3', chat_font_size: 'large'};
+    const loaded = {...defaults, send_shortcut: 'ctrl_enter', theme: 'theme3', chat_font_size: 'large'};
     const {element, act, select, session, preferences, alerts} = mount({
         settingsAPI: value => {
             if (!value) return Promise.resolve(saved(loaded));
@@ -71,7 +112,7 @@ test('preference drafts apply only after a successful save and reopen from the c
     const submitted = act('preferences-form', 'submit');
     await tick();
     assert.equal(element('preferences-fields').props.disabled, true);
-    assert.deepEqual(saves.map(save => save.value), [{theme: 'theme2', send_shortcut: 'enter', chat_font_size: 'small'}]);
+    assert.deepEqual(saves.map(save => save.value), [{...defaults, theme: 'theme2', send_shortcut: 'enter', chat_font_size: 'small'}]);
     await act('preferences-form', 'submit');
     assert.equal(saves.length, 1);
     saves[0].resolve(saved(saves[0].value));
@@ -130,7 +171,7 @@ test('a late settings read can apply preferences without undoing a model switch'
 });
 
 test('opening settings retries an initial read failure and restores the saved controls', async () => {
-    const loaded = {send_shortcut: 'ctrl_enter', theme: 'theme3', chat_font_size: 'small'};
+    const loaded = {...defaults, send_shortcut: 'ctrl_enter', theme: 'theme3', chat_font_size: 'small'};
     let reads = 0;
     const {element, act, session, preferences, alerts} = mount({
         settingsAPI: async () => {

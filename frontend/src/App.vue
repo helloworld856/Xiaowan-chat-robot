@@ -9,6 +9,7 @@ import ToolCenter from './components/ToolCenter.vue';
 import UsageCenter from './components/UsageCenter.vue';
 import ProfileDialog from './components/ProfileDialog.vue';
 import SettingsDialog from './components/SettingsDialog.vue';
+import SceneLayer from './components/SceneLayer.vue';
 import {useMusicPlayer} from './composables/useMusicPlayer.ts';
 import {useSession} from './composables/useSession.ts';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration, personaAPI} from './ts/api.ts';
@@ -26,7 +27,8 @@ const authScreen = ref<InstanceType<typeof AuthScreen> | null>(null);
 const chat = ref<InstanceType<typeof ChatWorkspace> | null>(null);
 const settings = ref<InstanceType<typeof SettingsDialog> | null>(null);
 const profileDialog = ref<InstanceType<typeof ProfileDialog> | null>(null);
-const defaultPreferences: Preferences = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard'};
+const sceneLayer = ref<InstanceType<typeof SceneLayer> | null>(null);
+const defaultPreferences: Preferences = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off'};
 const preferences = ref<Preferences>({...defaultPreferences});
 const profile = ref<ProfileInfo | null>(null);
 const persona = ref<PersonaInfo | null>(null);
@@ -118,7 +120,9 @@ function resetAccount() {
     <AuthScreen v-if="!starting && !user && !sessionHidden" ref="authScreen" :session="session" />
     <div id="app-shell" :data-chat-font-size="preferences.chat_font_size"
         :hidden="!user || sessionHidden" :inert="!ready || sessionHidden || !user">
+        <SceneLayer v-if="ready && user && !sessionHidden" ref="sceneLayer" :scene="preferences.scene" />
         <ChatWorkspace ref="chat" :ready="ready" :shortcut="preferences.send_shortcut" :profile="profile"
+            :handle-command="text => sceneLayer?.trigger(text) ?? false"
             :persona="persona" :clearing-history="clearingHistory" :show-alert="showAlert"
             :confirm-action="confirmAction" @busy-change="chatBusy = $event">
             <template #music>

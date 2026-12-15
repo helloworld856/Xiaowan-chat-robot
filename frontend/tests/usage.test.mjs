@@ -120,6 +120,7 @@ test('admin filters query all accounts or one account for the selected range, wi
         ...report, days: Number(new URLSearchParams(search).get('days')), rows: [],
     })});
     await app.session.open();
+    assert.doesNotMatch(app.element('usage-center').text, /管理员控制台/);
     assert.match(app.element('usage-account').text, /Alice/);
     await app.select('usage-account', '0');
     assert.equal(app.requests.at(-1)[1], '/usage?days=7&account_id=0');
@@ -164,6 +165,8 @@ test('admin shows live capacity, filters accounts, and confirms before disabling
     const app = setup(t, {admin: true, confirm: async input => { options = input; return answer; }});
     await app.session.open('admin');
     assert.deepEqual(app.requests, [['GET', '/admin/overview', undefined]]);
+    assert.doesNotMatch(app.element('usage-center').text, /用量统计/);
+    assert.doesNotMatch(app.element('admin-accounts').text, /用量/);
     assert.match(app.element('admin-status').text, /1 天.*2\s*\/\s*8.*3\s*\/\s*16/);
     assert.throws(() => app.element('admin-toggle-1'), /missing element/);
     app.input('admin-search', 'ali');
