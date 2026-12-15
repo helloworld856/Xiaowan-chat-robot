@@ -191,16 +191,21 @@ launcher['main']()
         from app.persona import loader as persona
 
         mock_logger = Mock()
-        source = {'name': '小晚', 'avatar': 'xiaowan.png', 'system_prompt': 'private system prompt'}
+        source = {'name': '自定义名字', 'avatar': 'custom.png', 'system_prompt': 'private system prompt'}
         path = self.root / 'persona.json'
 
         with (patch.object(paths, 'PERSONA_FILE_PATH', path),
               patch.object(persona, 'logger', mock_logger)):
             path.write_text(json.dumps(source), encoding='utf-8')
-            self.assertIn(source['system_prompt'], persona.Persona().SYSTEM_PROMPT)
+            configured = persona.Persona()
+            self.assertEqual(configured.BOT_NAME, source['name'])
+            self.assertEqual(configured.SYSTEM_PROMPT, source['system_prompt'])
             self.assertNotIn(source['system_prompt'], str(mock_logger.mock_calls))
             path.write_text(json.dumps({**source, 'name': 42}), encoding='utf-8')
-            self.assertEqual(persona.Persona().BOT_NAME, '无名氏')
+            fallback = persona.Persona()
+            self.assertEqual(fallback.BOT_NAME, '小晚')
+            self.assertEqual(fallback.BOT_AVATAR, 'xiaowan.png')
+            self.assertIn(fallback.BOT_NAME, fallback.SYSTEM_PROMPT)
 
     def test_launcher_reads_the_configured_listener_only_when_started(self):
         from app.config import paths

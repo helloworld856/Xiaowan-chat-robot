@@ -288,7 +288,9 @@ function reset() {
     modelOperation.value = null;
     merchant.value = 'deepseek';
     setProvider();
-    preferenceDraft.value = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off'};
+    preferenceDraft.value = {
+        send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off', emotion_mode: 'off',
+    };
     preferencesDisabled.value = true;
     if (historyOperation.value === 'clearing') emit('clearing-history', false);
     historyOperation.value = 'idle';
@@ -360,6 +362,14 @@ defineExpose({open, load, reset});
                                     <option value="stars">星光</option>
                                     <option value="rain">细雨</option>
                                     <option value="snow">飘雪</option>
+                                </select>
+                            </div>
+                            <div class="preference-row">
+                                <span id="emotion-mode-label">情绪表现</span>
+                                <select id="emotion-mode" v-model="preferenceDraft.emotion_mode" class="settings-select" aria-labelledby="emotion-mode-label">
+                                    <option value="off">关闭</option>
+                                    <option value="avatar">仅表情</option>
+                                    <option value="full">完整情绪</option>
                                 </select>
                             </div>
                             <div class="preference-row">

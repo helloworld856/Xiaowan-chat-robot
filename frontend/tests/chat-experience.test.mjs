@@ -43,6 +43,26 @@ test('quote helpers compose, unwrap nested quotes, and parse cleanly', () => {
     assert.equal(nested, '【引用 你：明天要带伞吗？】\n我也觉得');
 });
 
+test('untagged replies reflect the speaker’s reaction, falling back to calm for ambiguous text', () => {
+    for (const [answer, user, expected] of [
+        ['哼，又被你骗到了！', '逗你玩呢', 'angry'],
+        ['呜呜，我好委屈。', '这首又跳过啦', 'hurt'],
+        ['天哪，真的？', '我拿到第一名了', 'surprised'],
+        ['晚安，明天见。', '我喜欢你', 'sleepy'],
+        ['恭喜你！', '拿到证了', 'happy'],
+        ['嗯，我在听。', '我今天不开心', 'caring'],
+        ['你好像很累。', '我好累', 'caring'],
+        ['嗯？', '小晚，你真可爱', 'shy'],
+        ['唔……你突然这样夸我，我都不知道怎么接了。', '小晚，你今天真可爱。', 'shy'],
+        ['嗯。', '我不喜欢你', 'calm'],
+        ['> 恭喜你！\n这段话可以改写。', '润色一下', 'calm'],
+        ['```js\nconsole.log("晚安")\n```', '写一段代码', 'calm'],
+        ['4', '2+2', 'calm'],
+    ]) {
+        assert.equal(chatFormat.inferReplyEmotion(answer, user), expected, answer);
+    }
+});
+
 test('SSE parser handles cross-chunk splitting, CRLF, comments, and multi-line data', async () => {
     const frames = [];
     const encoder = new TextEncoder();

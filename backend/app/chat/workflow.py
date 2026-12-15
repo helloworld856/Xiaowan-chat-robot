@@ -5,6 +5,8 @@ from time import time
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from app.accounts.preferences import EmotionMode
+from app.chat.emotions import EmotionPrefix, emotion_prompt
 from app.chat.memory import (
     ConversationMemory,
     create_conversation_with_turn,
@@ -133,10 +135,11 @@ def _append_history_turn_messages(messages: list, turn: dict) -> None:
     messages.append(AIMessage(content=answer))
 
 
-def _build_messages(user_input: str, memory: ConversationMemory | None) -> list:
+def _build_messages(user_input: str, memory: ConversationMemory | None, emotion_mode: EmotionMode = 'off') -> list:
     system_prompt = persona.SYSTEM_PROMPT
     if memory is not None and memory.abstract_cache:
         system_prompt = f'{system_prompt}\n\n【当前会话早期摘要】\n{memory.abstract_cache}'
+    system_prompt += emotion_prompt(emotion_mode, memory.history_cache if memory is not None else [])
     messages: list = [SystemMessage(content=system_prompt)]
     if memory is not None:
         for turn in memory.history_cache:
@@ -221,6 +224,7 @@ def run_agent_turn(
     compression_tokens: int = DEFAULT_COMPRESSION_TOKENS,
     tools=None,
     meter: UsageMeter | None = None,
+    emotion_mode: EmotionMode = 'off',
 ) -> dict:
     check_cancelled()
     start_time = time()
@@ -236,7 +240,7 @@ def run_agent_turn(
                 memory.compress_history(summary_model, meter=meter)
             check_cancelled()
 
-    messages = _build_messages(cleaned_input, memory)
+    messages = _build_messages(cleaned_input, memory, emotion_mode)
     system_prompt = messages[0].content
     enabled = None
     available_tools = CHAT_TOOLS if tools is None else tools
@@ -244,6 +248,7 @@ def run_agent_turn(
 
     parts: list[dict] = []
     answer_chunks: list[str] = []
+    emotion = None
     total_tokens = 0
     tool_call_count = 0
     music_ctx = None
@@ -264,23 +269,33 @@ def run_agent_turn(
             meter.check_access()
         step_chunks: list[str] = []
         stream_filter = VisibleStreamFilter()
+        prefix = EmotionPrefix() if emotion_mode != 'off' else None
+
+        def write_step(text: str, *, final: bool = False) -> None:
+            nonlocal emotion
+            if prefix is not None:
+                text = prefix.push(text, final=final)
+            if not text:
+                return
+            # 工具前的空标记不决定表情。只在真正有正文时通知前端，每轮至多一次。
+            if prefix is not None and prefix.emotion and emotion is None and text.strip():
+                emotion = prefix.emotion
+                if emit is not None:
+                    emit('emotion', {'emotion': emotion})
+            step_chunks.append(text)
+            append_text(text)
+
         if hasattr(model, 'stream'):
             accumulated = None
             try:
                 for chunk in model.stream(step_messages):
                     accumulated = chunk if accumulated is None else accumulated + chunk
                     check_cancelled()
-                    delta = stream_filter.push(getattr(chunk, 'content', ''))
-                    if delta:
-                        step_chunks.append(delta)
-                        append_text(delta)
+                    write_step(stream_filter.push(getattr(chunk, 'content', '')))
             finally:
                 if meter is not None and accumulated is not None:
                     meter.record(step_messages, accumulated)
-            tail = stream_filter.finish()
-            if tail:
-                step_chunks.append(tail)
-                append_text(tail)
+            write_step(stream_filter.finish(), final=True)
             return accumulated, ''.join(step_chunks)
 
         response = model.invoke(step_messages)
@@ -292,10 +307,7 @@ def run_agent_turn(
             if isinstance(response, dict) and response.get('messages')
             else response
         )
-        visible = model_text(getattr(ai_message, 'content', ''))
-        if visible:
-            step_chunks.append(visible)
-            append_text(visible)
+        write_step(model_text(getattr(ai_message, 'content', '')), final=True)
         return ai_message, ''.join(step_chunks)
 
     exhausted_tools = True
@@ -505,6 +517,8 @@ def run_agent_turn(
         'parts': parts,
         'created_at': created_at,
     }
+    if emotion:
+        turn['emotion'] = emotion
 
     saved = False
     conversation = None

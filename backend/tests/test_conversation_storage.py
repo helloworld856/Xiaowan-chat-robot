@@ -75,6 +75,7 @@ class SQLitePool:
                     answer TEXT NOT NULL,
                     parts TEXT NOT NULL,
                     created_at INTEGER NOT NULL,
+                    emotion TEXT,
                     PRIMARY KEY (conversation_id, turn_index)
                 );
             ''')
@@ -162,11 +163,26 @@ class ConversationStorageTests(unittest.TestCase):
         self.assertIsNone(get_conversation_detail(self.pool.connection, 1, conv_a1['id']))
         self.assertEqual([c['id'] for c in list_conversations(self.pool.connection, 2)], [conv_b1['id']])
 
+    def test_emotion_is_scoped_to_each_turn_and_survives_cache_reload_and_pagination(self):
+        first = {**make_turn(0, '第一句'), 'emotion': 'shy'}
+        _, conv, memory = create_conversation_with_turn(self.pool.connection, 1, '闲聊', first)
+        second = {**make_turn(1, '第二句'), 'emotion': 'happy'}
+        self.assertTrue(memory.record_turn(second)[0])
+        legacy = make_turn(2, '第三句')
+        self.assertTrue(memory.record_turn(legacy)[0])
+        expected = [first, second, legacy]
+        self.assertEqual(memory.history_cache, expected)
+        loaded = ConversationMemory(1, conv['id'], self.pool.connection)
+        self.assertEqual(loaded.history_cache, expected)
+        page = get_conversation_detail(self.pool.connection, 1, conv['id'], before_turn=2)
+        self.assertEqual(page['turns'], expected[:2])
+        self.assertIsNone(get_conversation_detail(self.pool.connection, 2, conv['id']))
+
     def test_long_history_pages_backwards_without_losing_newest_or_duplicating_turns(self):
         _, conv, _ = create_conversation_with_turn(self.pool.connection, 1, '长会话', make_turn(0, 'first'))
         with closing(sqlite3.connect(self.pool.path)) as db:
             db.executemany(
-                "INSERT INTO conversation_turns VALUES (?, 1, ?, 'user', 'answer', '[]', ?)",
+                "INSERT INTO conversation_turns VALUES (?, 1, ?, 'user', 'answer', '[]', ?, NULL)",
                 ((conv['id'], i, i) for i in range(1, 2001)),
             )
             db.commit()
@@ -318,6 +334,43 @@ class ConversationsAPITests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(importlib.util.find_spec('langchain_core'), 'requires langchain_core')
 class MultiConversationAgentIsolationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_enabling_emotions_after_first_reply_in_same_conversation(self):
+        from langchain_core.messages import AIMessageChunk
+        from app.accounts.models import User
+        from app.accounts.preferences import Preferences
+        from app.chat.scheduler import ChatSessions
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        pool = SQLitePool(Path(folder.name) / 'toggle.sqlite')
+        requests = []
+
+        def stream(messages):
+            requests.append(messages)
+            enabled = '[emotion:' in messages[0].content
+            yield AIMessageChunk(content='[emotion:shy]\n哪有啦。' if enabled else '在呢。')
+
+        mode = 'off'
+        store = SimpleNamespace(get=lambda uid: Preferences(emotion_mode=mode))
+        runtime = SimpleNamespace(snapshot=lambda: (1, (None, SimpleNamespace(stream=stream))))
+        sessions = ChatSessions(pool.connection, preferences=store, admin_model=runtime)
+        self.addAsyncCleanup(sessions.drain)
+        user = User(1, 'Alice', 'admin')
+        with patch('app.chat.workflow.count_tokens', return_value=1):
+            first = await sessions.send(user, '小晚？')
+            cid = first['conversation']['id']
+            mode = 'full'
+            second = await sessions.send(user, '你真可爱', conversation_id=cid)
+
+        self.assertEqual(len(requests), 2)
+        self.assertNotIn('[emotion:', requests[0][0].content)
+        self.assertNotIn('emotion', first['turn'])
+        self.assertEqual([m.content for m in requests[1][1:]], ['小晚？', '在呢。', '你真可爱'])
+        self.assertIn('[emotion:', requests[1][0].content)
+        self.assertEqual(second['turn']['emotion'], 'shy')
+        self.assertEqual(second['turn']['answer'], '哪有啦。')
+        self.assertEqual(get_conversation_detail(pool.connection, 1, cid)['turns'], [first['turn'], second['turn']])
+
     def test_token_usage_accepts_standard_metadata_and_ignores_invalid_values(self):
         from app.chat.workflow import get_total_tokens
 

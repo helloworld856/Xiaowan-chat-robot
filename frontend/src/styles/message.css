@@ -282,16 +282,6 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
     border-top-left-radius: 6px;
 }
 
-.assistant-stream-error {
-    padding: 0.5rem 0.75rem;
-    border-radius: 8px;
-    border: 1px solid rgba(220, 38, 38, 0.34);
-    background: rgba(220, 38, 38, 0.08);
-    color: #b91c1c;
-    font-size: 0.88em;
-    line-height: 1.5;
-}
-
 /* --- Markdown 富文本排版 --- */
 .md-body {
     min-width: 0;
@@ -585,8 +575,8 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
 }
 
 .tool-status-badge.is-error {
-    color: #b91c1c;
-    background: rgba(220, 38, 38, 0.12);
+    color: var(--code-muted);
+    background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
 @keyframes toolSpin {
@@ -668,30 +658,6 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
     border-radius: 50%;
     background: currentColor;
     animation: chatTyping 1.2s ease-in-out infinite;
-}
-
-/* 未开始发送失败标记 */
-.chat-send-failed {
-    display: grid;
-    place-items: center;
-    align-self: center;
-    flex: 0 0 1.35rem;
-    height: 1.35rem;
-    margin: 0.25rem 0.5rem 0 0;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: #c52639;
-    color: #fff;
-    font: 700 0.9rem/1 sans-serif;
-    cursor: pointer;
-}
-
-.chat-send-failed:hover { background: #a51d2e; }
-
-.chat-send-failed:focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: -4px;
 }
 
 @keyframes chatTyping {

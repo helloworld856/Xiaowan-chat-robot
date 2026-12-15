@@ -2,10 +2,12 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import ChatComposer from './ChatComposer.vue';
 import ChatMessagePart from './ChatMessagePart.vue';
-import {useChat} from '../composables/useChat.ts';
+import ChatNotice from './ChatNotice.vue';
+import AssistantAvatar from './AssistantAvatar.vue';
+import {useChat, type ChatTurn} from '../composables/useChat.ts';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import type {ProfileInfo} from '../ts/api.ts';
-import {formatChatTimestamp, parseQuotedMessage, shouldShowTimeDivider} from '../ts/chat_format.ts';
+import {formatChatTimestamp, inferReplyEmotion, parseQuotedMessage, shouldShowTimeDivider} from '../ts/chat_format.ts';
 import type {ConfirmOptions} from '../ts/dialogs.ts';
 import type {Conversation, PersonaInfo} from '../ts/global_config.ts';
 import type {Preferences} from '../ts/preferences.ts';
@@ -14,6 +16,7 @@ const props = defineProps<{
     ready: boolean;
     handleCommand?: (text: string) => boolean;
     shortcut: Preferences['send_shortcut'];
+    emotionMode?: Preferences['emotion_mode'];
     profile: ProfileInfo | null;
     persona: PersonaInfo | null;
     clearingHistory: boolean;
@@ -71,6 +74,7 @@ const {
     busy,
     isTyping,
     draft,
+    draftError,
     sendMessage,
     activateFailure,
     loadConversations,
@@ -102,6 +106,7 @@ const userAvatar = computed(() => props.profile?.avatar_url || props.persona?.US
 const userName = computed(() => props.profile?.nickname || '你');
 const botName = computed(() => props.persona?.BOT_NAME || '小晚');
 const botAvatar = computed(() => props.persona?.BOT_AVATAR || undefined);
+const showEmotions = computed(() => props.emotionMode === 'avatar' || props.emotionMode === 'full');
 const query = computed(() => search.value.trim().toLocaleLowerCase());
 
 const filteredConversations = computed(() => {
@@ -123,11 +128,15 @@ const timeline = computed(() => {
         if (typeof turn.createdAt === 'number' && Number.isFinite(turn.createdAt)) {
             previousAt = turn.createdAt;
         }
-        return {
-            turn,
-            divider,
-            parsedUser: parseQuotedMessage(turn.user),
-        };
+        const parsedUser = parseQuotedMessage(turn.user);
+        let emotion;
+        if (showEmotions.value && !turn.streamError) {
+            emotion = turn.emotion;
+            if (!emotion && turn.turnIndex !== null) {
+                emotion = inferReplyEmotion(turn.answer, parsedUser.body);
+            }
+        }
+        return {turn, divider, parsedUser, emotion};
     });
 });
 
@@ -254,6 +263,17 @@ function quoteBubble(speaker: string, text: string) {
     if (!text) return;
     chatState.setQuote?.(speaker, text);
     activeBubble.value = '';
+    void nextTick(() => composer.value?.focus?.());
+}
+
+function handleNoticeAction(turn: ChatTurn) {
+    if (locked.value) return;
+    // 只有后端确认尚未开始处理的消息才能直接重发，避免重复执行工具。
+    if (turn.failure?.retryable) return activateFailure(turn);
+    if (draft.value || quote.value) return;
+    const parsed = parseQuotedMessage(turn.user);
+    draft.value = parsed.body;
+    quote.value = parsed.quote;
     void nextTick(() => composer.value?.focus?.());
 }
 
@@ -537,22 +557,19 @@ defineExpose({loadConversations, clearHistory, reset});
                             <img :src="botAvatar" alt="">
                         </div>
                         <h1 id="chat-empty-title" class="chat-empty-title">{{ botName }}</h1>
-                        <p class="chat-empty-subtitle">提出你的问题或任务，我可以调用工具、检索信息并输出结构化解答。</p>
+                        <p class="chat-empty-subtitle">我在呢，今天想聊点什么？</p>
                     </div>
 
                     <button v-if="hasMoreTurns" id="load-older-turns" type="button"
                         :disabled="loadingOlderTurns || loadingConversation" @click="loadEarlierMessages">
                         {{ loadingOlderTurns ? '正在加载…' : '加载更早的消息' }}
                     </button>
-                    <template v-for="{turn, divider, parsedUser} in timeline" :key="turn.id">
+                    <template v-for="{turn, divider, parsedUser, emotion} in timeline" :key="turn.id">
                         <div v-if="divider" class="chat-time-divider" role="separator" :aria-label="`对话时间 ${divider}`">
                             <span>{{ divider }}</span>
                         </div>
 
                         <div class="user_message" :data-turn-index="turn.turnIndex">
-                            <button v-if="turn.failure" :id="`chat-failed-${turn.id}`" class="chat-send-failed" type="button"
-                                :aria-label="turn.failure.retryable ? '发送失败，重试发送' : '发送失败，查看原因'"
-                                @click="activateFailure(turn)">!</button>
                             <div class="bubble-wrap user-bubble-wrap"
                                 :class="{'actions-visible': activeBubble === userBubbleId(turn.id)}">
                                 <div :id="userBubbleId(turn.id)" class="user_bubble"
@@ -574,9 +591,10 @@ defineExpose({loadConversations, clearHistory, reset});
                             <div class="user_avatar" :title="userName"><img :src="userAvatar" alt="你的头像"></div>
                         </div>
 
-                        <div v-if="turn.parts.length > 0 || turn.streamError" class="assistant_message">
+                        <div v-if="turn.parts.length > 0" class="assistant_message">
                             <div class="assistant_bag">
-                                <div class="assistant_avatar" :title="botName"><img :src="botAvatar" alt="助手头像"></div>
+                                <AssistantAvatar :name="botName" :src="botAvatar" :emotion="emotion"
+                                    :animate="!turn.fromHistory && turn === turns[turns.length - 1]" />
                                 <div class="bubble-wrap assistant-bubble-wrap"
                                     :class="{'actions-visible': activeBubble === replyCardId(turn.id)}">
                                     <div :id="replyCardId(turn.id)" class="assistant_card"
@@ -593,10 +611,6 @@ defineExpose({loadConversations, clearHistory, reset});
                                             <span class="typing-dot"></span>
                                             <span class="typing-dot"></span>
                                         </div>
-                                        <div v-if="turn.streamError" :id="`chat-error-${turn.id}`"
-                                            class="assistant-stream-error" role="alert">
-                                            {{ turn.streamError }}
-                                        </div>
                                     </div>
                                     <div v-if="turn.answer" class="bubble-actions assistant-bubble-actions"
                                         role="toolbar" aria-label="回复操作">
@@ -611,8 +625,15 @@ defineExpose({loadConversations, clearHistory, reset});
                                 </div>
                             </div>
                         </div>
+                        <ChatNotice v-if="turn.streamError || turn.failure" :id="`chat-error-${turn.id}`"
+                            :message="turn.failure?.message || (turn.parts.length ? '回复在这里中断了' : '这次没能收到回复')"
+                            :detail="turn.streamError" :disabled="locked"
+                            :action="turn.failure?.retryable ? '重新发送' : draft || quote ? undefined : '重新编辑'"
+                            @action="handleNoticeAction(turn)" @expand="scrollAfterRender(false)" />
                     </template>
 
+                    <ChatNotice v-if="draftError" id="chat-draft-error" message="没能收到回复，消息已放回输入框"
+                        :detail="draftError" @expand="scrollAfterRender(false)" />
                     <div v-if="isTyping" id="chat-typing" class="assistant_message" role="status" aria-label="正在思考">
                         <div class="assistant_bag">
                             <div class="assistant_avatar"><img :src="botAvatar" alt=""></div>

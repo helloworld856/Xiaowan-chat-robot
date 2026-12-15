@@ -34,9 +34,11 @@ export interface ToolPart {
 }
 
 export type Part = TextPart | ToolPart;
+export type Emotion = 'calm' | 'happy' | 'shy' | 'angry' | 'hurt' | 'sleepy' | 'surprised' | 'caring';
 
 export interface Turn {
     turn_index: number;
+    emotion?: Emotion;
     user: string;
     answer: string;
     parts: Part[];
@@ -45,6 +47,7 @@ export interface Turn {
 
 export type ChatStreamEvent =
     | {event: 'start'; data: {conversation_id: number | null; turn_id: string}}
+    | {event: 'emotion'; data: {emotion: Emotion}}
     | {event: 'token'; data: {text: string}}
     | {event: 'tool_start'; data: {id: string; name: string; args: Record<string, unknown>}}
     | {event: 'tool_end'; data: {id: string; name: string; status: 'ok' | 'error'; output: string}}

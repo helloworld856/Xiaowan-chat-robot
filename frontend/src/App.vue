@@ -28,7 +28,9 @@ const chat = ref<InstanceType<typeof ChatWorkspace> | null>(null);
 const settings = ref<InstanceType<typeof SettingsDialog> | null>(null);
 const profileDialog = ref<InstanceType<typeof ProfileDialog> | null>(null);
 const sceneLayer = ref<InstanceType<typeof SceneLayer> | null>(null);
-const defaultPreferences: Preferences = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off'};
+const defaultPreferences: Preferences = {
+    send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off', emotion_mode: 'off',
+};
 const preferences = ref<Preferences>({...defaultPreferences});
 const profile = ref<ProfileInfo | null>(null);
 const persona = ref<PersonaInfo | null>(null);
@@ -122,6 +124,7 @@ function resetAccount() {
         :hidden="!user || sessionHidden" :inert="!ready || sessionHidden || !user">
         <SceneLayer v-if="ready && user && !sessionHidden" ref="sceneLayer" :scene="preferences.scene" />
         <ChatWorkspace ref="chat" :ready="ready" :shortcut="preferences.send_shortcut" :profile="profile"
+            :emotion-mode="preferences.emotion_mode"
             :handle-command="text => sceneLayer?.trigger(text) ?? false"
             :persona="persona" :clearing-history="clearingHistory" :show-alert="showAlert"
             :confirm-action="confirmAction" @busy-change="chatBusy = $event">

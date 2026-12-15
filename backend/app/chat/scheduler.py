@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.accounts.models import User
+from app.accounts.preferences import FilePreferencesStore
 from app.chat.errors import ChatNotStarted
 from app.chat.memory import ConversationMemory, ConversationNotFound
 from app.chat.progress import ChatCancelled, chat_cancel_context, check_cancelled
@@ -77,6 +78,7 @@ class AccountChat:
 class ChatSessions:
     def __init__(self, connection, *, personal_models: PersonalModelStore | None = None,
                  admin_model: AdminModelRuntime | None = None,
+                 preferences: FilePreferencesStore | None = None,
                  usage_store=None,
                  compression_tokens: int = DEFAULT_COMPRESSION_TOKENS,
                  runner: Callable | None = None,
@@ -88,6 +90,7 @@ class ChatSessions:
             raise ValueError('invalid account cache limits')
         self._connection = connection
         self._personal_models = personal_models
+        self._preferences = preferences
         self._admin_model = admin_model
         self._usage_store = usage_store
         self._started_at = monotonic()
@@ -530,6 +533,13 @@ class ChatSessions:
         emit: Callable[[str, dict], None] | None = None,
         before_commit: Callable[[], None] | None = None,
     ) -> dict:
+        # 在当前账号的工作线程读取，改动下轮生效，避免不同账号共享模型时串用偏好。
+        emotion_mode = 'off'
+        if self._preferences is not None:
+            try:
+                emotion_mode = self._preferences.get(user.id).emotion_mode
+            except Exception as error:
+                logger.warning('emotion preference unavailable: %s', type(error).__name__)
         try:
             result = self._runner(
                 text,
@@ -540,6 +550,7 @@ class ChatSessions:
                 emit=emit,
                 before_commit=before_commit,
                 compression_tokens=self._compression_tokens,
+                **({'emotion_mode': emotion_mode} if emotion_mode != 'off' else {}),
                 **({'meter': meter} if meter is not None else {}),
             )
         except ConversationNotFound:

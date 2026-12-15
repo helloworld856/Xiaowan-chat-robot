@@ -148,11 +148,6 @@ html.theme4 .conv-action-danger:enabled:hover {
     color: #ff9b9b;
     background: rgba(248, 113, 113, 0.16);
 }
-html.theme4 .assistant-stream-error {
-    border-color: rgba(248, 113, 113, 0.38);
-    background: rgba(239, 68, 68, 0.14);
-    color: #fca5a5;
-}
 html.theme4 .md-code-copy[data-copied="true"] {
     border-color: rgba(74, 222, 128, 0.45);
     color: #4ade80;
@@ -164,10 +159,6 @@ html.theme4 .tool-status-badge.is-running {
 html.theme4 .tool-status-badge.is-ok {
     color: #4ade80;
     background: rgba(74, 222, 128, 0.15);
-}
-html.theme4 .tool-status-badge.is-error {
-    color: #f87171;
-    background: rgba(248, 113, 113, 0.16);
 }
 
 /* Highlight.js 深色主题语法高亮 */

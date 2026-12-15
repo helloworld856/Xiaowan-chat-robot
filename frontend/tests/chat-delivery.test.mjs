@@ -126,6 +126,25 @@ function doneEvent() {
     return {event: 'done', data: {saved: true, conversation, turn: turns[0]}};
 }
 
+test('emotions belong to one reply and survive authoritative completion and history reload', async () => {
+    const history = page(42, [0, 1]);
+    history.turns[0].emotion = 'shy';
+    const {app, request, pending, resolve} = startStream({getConversationAPI: () => history});
+    request.onEvent({event: 'emotion', data: {emotion: 'happy'}});
+    assert.equal(app.turns.value[0].emotion, 'happy');
+    assert.equal(app.turns.value[0].answer, '');
+    assert.deepEqual(app.turns.value[0].parts, []);
+    const done = doneEvent();
+    done.data.turn.emotion = 'shy';
+    request.onEvent(done);
+    resolve();
+    await pending;
+    assert.equal(app.turns.value[0].emotion, 'shy');
+    app.startNewConversation();
+    await app.selectConversation(42);
+    assert.deepEqual(app.turns.value.map(t => t.emotion), ['shy', undefined]);
+});
+
 test('a refused cancellation leaves the stream open for a committed reply', async () => {
     const cancellation = Promise.withResolvers();
     const ids = [];
@@ -368,6 +387,31 @@ test('pending tokens survive an unexpected transport failure', async t => {
     assert.equal(frames.size, 0);
     assert.equal(app.turns.value[0].answer, '部分回答');
     assert.equal(app.turns.value[0].streamError, '连接中断');
+    assert.deepEqual(app.alerts, []);
+});
+
+test('a failed reply without tokens releases the composer and reports the interruption only once', async () => {
+    const {app, request, resolve, pending} = startStream();
+    request.onEvent({event: 'error', data: {message: 'AI 处理失败，请稍后重试'}});
+    resolve();
+    await pending;
+    assert.equal(app.turns.value[0].streamError, 'AI 处理失败，请稍后重试');
+    assert.deepEqual(app.turns.value[0].parts, []);
+    assert.equal(app.isTyping.value, false);
+    assert.equal(app.busy.value, false);
+    assert.deepEqual(app.alerts, []);
+});
+
+test('a disconnected request before any output leaves a notice with the restored draft only in this chat', async () => {
+    const {app, reject, pending} = startStream();
+    reject(new TypeError('Failed to fetch'));
+    await pending;
+    assert.equal(app.draft.value, '问0');
+    assert.deepEqual(app.turns.value, []);
+    assert.deepEqual(app.alerts, []);
+    assert.equal(app.draftError.value, 'Failed to fetch');
+    await app.selectConversation(42);
+    assert.equal(app.draftError.value, '');
 });
 
 test('tokens render once per frame and flush before tools and stream errors', async t => {
@@ -476,7 +520,8 @@ test('retryable ChatNotStartedError resends on activateFailure, while permanent 
     await app.sendMessage();
     const firstTurn = app.turns.value[0];
     assert.equal(firstTurn.failure.retryable, true);
-    assert.deepEqual(app.alerts, [missingKeyMsg]);
+    assert.equal(firstTurn.failure.message, missingKeyMsg);
+    assert.deepEqual(app.alerts, []);
 
     app.draft.value = '保留的新草稿';
     await app.activateFailure(firstTurn);
@@ -485,13 +530,14 @@ test('retryable ChatNotStartedError resends on activateFailure, while permanent 
     assert.equal(app.draft.value, '保留的新草稿');
     assert.deepEqual(sent, ['首条消息', '首条消息']);
 
-    // 不可重试错误点击仅提示原因，不重新请求
+    // 不可重试的错误在消息旁说明原因，不重新请求或弹窗。
     await app.sendMessage();
     const permanentTurn = app.turns.value[1];
     assert.equal(permanentTurn.failure.retryable, false);
     await app.activateFailure(permanentTurn);
     assert.equal(sent.length, 3);
-    assert.equal(app.alerts.at(-1), '会话不存在或已删除');
+    assert.equal(permanentTurn.failure.message, '会话不存在或已删除');
+    assert.deepEqual(app.alerts, []);
 });
 
 test('stream error event marks running tools failed, and unsaved done alerts user', async () => {
@@ -519,12 +565,12 @@ test('stream error event marks running tools failed, and unsaved done alerts use
     await app.sendMessage();
     assert.equal(app.turns.value[0].streamError, '上游模型连接中断');
     assert.equal(app.turns.value[0].parts[0].status, 'error');
-    assert.equal(app.alerts[0], '上游模型连接中断');
+    assert.deepEqual(app.alerts, []);
 
     app.draft.value = '第二问';
     await app.sendMessage();
     assert.equal(app.turns.value[1].answer, '临时回复');
-    assert.match(app.alerts[1], /未保存/);
+    assert.match(app.alerts[0], /未保存/);
 });
 
 test('paging prepends earlier turns once, preserving visible turns and scroll position', async () => {
@@ -756,6 +802,8 @@ test('inline conversation rename ignores Enter during IME composition and submit
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
+            './AssistantAvatar.vue': {__esModule: true, default: {render: () => null}},
+            './ChatNotice.vue': {__esModule: true, default: {render: () => null}},
             './ChatMessagePart.vue': {__esModule: true, default: {render: () => null}},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
             '../composables/useChat.ts': {
@@ -827,6 +875,8 @@ test('Escape in a modal leaves the conversation sidebar open', async t => {
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
+            './AssistantAvatar.vue': {__esModule: true, default: {render: () => null}},
+            './ChatNotice.vue': {__esModule: true, default: {render: () => null}},
             './ChatMessagePart.vue': {__esModule: true, default: {render: () => null}},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
             '../composables/useChat.ts': {

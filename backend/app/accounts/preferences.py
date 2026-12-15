@@ -12,6 +12,7 @@ from app.utils.files import protect_file, read_text, replace_json
 
 
 ThemeChoice = Literal['theme0', 'theme1', 'theme2', 'theme3', 'theme4']
+EmotionMode = Literal['off', 'avatar', 'full']
 
 
 class Preferences(BaseModel):
@@ -20,6 +21,7 @@ class Preferences(BaseModel):
     theme: ThemeChoice = 'theme0'
     chat_font_size: Literal['small', 'standard', 'large'] = 'standard'
     scene: Literal['off', 'dawn', 'day', 'sunset', 'stars', 'rain', 'snow'] = 'off'
+    emotion_mode: EmotionMode = 'off'
 
 
 # 旧版 MySQL 表供缺少偏好文件的账号导入快捷键。

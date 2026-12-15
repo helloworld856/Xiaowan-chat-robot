@@ -5,7 +5,7 @@ import {compileModule, mountComponent, nextTick as tick} from './vue-harness.mjs
 
 const file = new URL('../src/components/SettingsDialog.vue', import.meta.url);
 const dialogs = compileModule(readFileSync(new URL('../src/ts/dialogs.ts', import.meta.url), 'utf8'));
-const defaults = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off'};
+const defaults = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off', emotion_mode: 'off'};
 
 function mount(api = {}, props = {}) {
     const preferences = {...defaults};
@@ -68,6 +68,21 @@ test('theme colours and background effects can be changed independently', async 
     assert.deepEqual(savedPreferences, {...defaults, theme: 'theme4'});
 });
 
+test('emotion mode defaults to off and saves independently of background effects', async () => {
+    const {session, preferences, element, select, act} = mount({settingsAPI: async value => saved(value)});
+    await session.load();
+    await session.open();
+    await tick();
+    const control = element('emotion-mode');
+    assert.equal(control.value, 'off');
+    assert.deepEqual(control.options.map(option => option.value), ['off', 'avatar', 'full']);
+    for (const mode of ['avatar', 'full', 'off']) {
+        select('emotion-mode', mode);
+        await act('preferences-form', 'submit');
+        assert.deepEqual(preferences, {...defaults, emotion_mode: mode});
+    }
+});
+
 test('the background picker only offers off and the six manual effects', () => {
     const {element} = mount();
     assert.deepEqual(element('scene-select').options.map(option => option.value),
@@ -78,7 +93,7 @@ test('the background picker only offers off and the six manual effects', () => {
 test('preference controls keep accessible names without making the whole row clickable', () => {
     const {element} = mount();
     for (const [id, text] of [['theme-select', '主题'], ['scene-select', '背景动效'],
-        ['chat-font-size', '聊天字号'], ['send-shortcut', '发送快捷键']]) {
+        ['emotion-mode', '情绪表现'], ['chat-font-size', '聊天字号'], ['send-shortcut', '发送快捷键']]) {
         const control = element(id);
         assert.notEqual(control.parent.tag, 'label');
         assert.equal(element(control.props['aria-labelledby']).text, text);

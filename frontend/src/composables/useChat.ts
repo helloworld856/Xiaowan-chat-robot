@@ -6,7 +6,7 @@ import {
 } from '../ts/api.ts';
 import type {ConfirmOptions} from '../ts/dialogs.ts';
 import {inputLimits} from '../ts/global_config.ts';
-import type {ChatStreamEvent, Conversation, Part, Turn} from '../ts/global_config.ts';
+import type {ChatStreamEvent, Conversation, Emotion, Part, Turn} from '../ts/global_config.ts';
 import type {MusicPlayerCommand, MusicPlayerState} from '../ts/music.ts';
 
 export interface QuoteDraft {
@@ -17,6 +17,8 @@ export interface QuoteDraft {
 export interface ChatTurn {
     id: string;
     turnIndex: number | null;
+    emotion?: Emotion;
+    fromHistory?: boolean;
     user: string;
     answer: string;
     parts: Part[];
@@ -55,6 +57,8 @@ function historyTurn(conversationId: number, item: Turn): ChatTurn {
     return {
         id: `conv-${conversationId}-turn-${item.turn_index}`,
         turnIndex: item.turn_index,
+        emotion: item.emotion,
+        fromHistory: true,
         user: item.user,
         answer: item.answer,
         parts: item.parts.map(clonePart),
@@ -136,6 +140,7 @@ export function useChat(options: ChatOptions) {
     const deletingConversation = ref(false);
     const turns = ref<ChatTurn[]>([]);
     const draft = ref('');
+    const draftError = ref('');
     const quote = ref<QuoteDraft | null>(null);
     const drafts = new Map<number | null, {text: string; quote: QuoteDraft | null}>();
     const busy = ref(false);
@@ -195,6 +200,7 @@ export function useChat(options: ChatOptions) {
     }
 
     function showConversation(id: number | null, history: ChatTurn[] = [], hasMore = false) {
+        draftError.value = '';
         const previous = currentConversationId.value;
         if (previous !== id) {
             // 只缓存离开的会话。null 是尚未创建的新会话，首次保存时输入框随会话一起保留。
@@ -407,8 +413,10 @@ export function useChat(options: ChatOptions) {
             },
         };
         activeControl = control;
+        draftError.value = '';
         turn.failure = undefined;
         turn.streamError = undefined;
+        turn.emotion = undefined;
         turn.parts = [];
         turn.answer = '';
         setBusy(true);
@@ -451,6 +459,7 @@ export function useChat(options: ChatOptions) {
         };
 
         const markStreamError = (message: string) => {
+            turn.emotion = undefined;
             turn.streamError = message;
             turn.parts = turn.parts.map(part =>
                 part.type === 'tool' && part.status === 'running' ? {...part, status: 'error'} : part
@@ -468,6 +477,9 @@ export function useChat(options: ChatOptions) {
                         if (!isCurrent() || activeControl !== control || control.state !== 'active') return;
                         switch (event.event) {
                             case 'start':
+                                break;
+                            case 'emotion':
+                                turn.emotion = event.data.emotion;
                                 break;
                             case 'token':
                                 pendingText += event.data.text;
@@ -492,6 +504,7 @@ export function useChat(options: ChatOptions) {
                                 isTyping.value = false;
                                 cancellable.value = false;
                                 turn.turnIndex = event.data.turn.turn_index;
+                                turn.emotion = event.data.turn.emotion;
                                 turn.parts = parts;
                                 turn.answer = event.data.turn.answer;
                                 turn.createdAt = event.data.turn.created_at;
@@ -523,7 +536,6 @@ export function useChat(options: ChatOptions) {
                                 const message = event.data.message || 'AI 处理失败，请稍后重试';
                                 markStreamError(message);
                                 control.state = 'finished';
-                                options.showAlert(message);
                                 break;
                             }
                             case 'cancelled':
@@ -551,7 +563,7 @@ export function useChat(options: ChatOptions) {
                         options.showAlert('该会话不存在或已在其他窗口删除，已切换到新对话并保留输入内容。');
                     } else {
                         turn.failure = error;
-                        options.showAlert(error.message);
+                        options.scrollAfterRender(false);
                     }
                 } else {
                     flushTokens();
@@ -560,8 +572,9 @@ export function useChat(options: ChatOptions) {
                         markStreamError(message);
                     } else {
                         removeAndRestore();
+                        draftError.value = message;
+                        options.scrollAfterRender(false);
                     }
-                    options.showAlert(message);
                 }
                 return;
             }
@@ -628,11 +641,7 @@ export function useChat(options: ChatOptions) {
     }
 
     async function activateFailure(turn: ChatTurn) {
-        if (!turn.failure || !turns.value.includes(turn)) return;
-        if (!turn.failure.retryable) {
-            options.showAlert(turn.failure.message);
-            return;
-        }
+        if (!turn.failure?.retryable || !turns.value.includes(turn)) return;
         if (busy.value || loadingConversation.value || deletingConversation.value || !options.canSend()) return;
 
         turn.failure = undefined;
@@ -673,6 +682,7 @@ export function useChat(options: ChatOptions) {
         deletingConversation,
         turns,
         draft,
+        draftError,
         quote,
         busy,
         cancellable,

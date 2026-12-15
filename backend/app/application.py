@@ -162,6 +162,7 @@ def build_application(db, profile_store, legacy_root, *, chat_config: ChatConfig
     application.state.model_configuration = model_configuration
     application.state.chat = ChatSessions(
         db.connection,
+        preferences=directories.preferences,
         personal_models=directories.models,
         admin_model=admin_model,
         usage_store=usage_store,

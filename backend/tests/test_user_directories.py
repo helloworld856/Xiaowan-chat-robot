@@ -131,11 +131,12 @@ class UserDirectoryTests(unittest.TestCase):
         self.store.ensure(self.admin)
         self.store.prepare_new(self.member)
         saved = {'send_shortcut': 'ctrl_enter', 'theme': 'theme2', 'chat_font_size': 'large',
-                 'scene': 'stars'}
+                 'scene': 'stars', 'emotion_mode': 'full'}
         self.store.preferences.update(self.member.id, Preferences(**saved))
         reloaded = UserDirectoryStore(ProfileStore(self.root / 'users'), self.legacy)
         self.assertEqual(reloaded.preferences.get(self.member.id).model_dump(), saved)
         self.assertEqual(reloaded.preferences.get(self.admin.id).theme, 'theme0')
+        self.assertEqual(reloaded.preferences.get(self.admin.id).emotion_mode, 'off')
         self.assertEqual(json.loads(self.store.preferences.path_for(self.member.id).read_text(encoding='utf-8')),
                          saved)
         self.store.preferences.path_for(self.admin.id).write_text('{"send_shortcut":"ctrl_enter"}', encoding='utf-8')
@@ -149,7 +150,7 @@ class UserDirectoryTests(unittest.TestCase):
             with self.subTest(scene=old):
                 path.write_text(json.dumps({**other, 'scene': old, 'scene_city': '苏州'}), encoding='utf-8')
                 loaded = self.store.preferences.get(self.member.id)
-                self.assertEqual(loaded.model_dump(), {**other, 'scene': expected})
+                self.assertEqual(loaded.model_dump(), {**other, 'scene': expected, 'emotion_mode': 'off'})
                 self.store.preferences.update(self.member.id, loaded)
                 self.assertNotIn('scene_city', json.loads(path.read_text(encoding='utf-8')))
 
