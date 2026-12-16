@@ -1,48 +1,62 @@
 /* 原生 dialog 负责遮罩和焦点管理。标题、操作区保留在滚动正文之外。 */
 .app-dialog {
-    --dialog-padding: clamp(16px, 4vw, 24px);
+    --dialog-padding: clamp(18px, 4vw, 24px);
     --dialog-gutter: clamp(10px, 3vw, 24px);
     width: min(var(--dialog-width, 520px), 100% - 2 * var(--dialog-gutter));
     max-width: none;
     max-height: calc(100dvh - 2 * var(--dialog-gutter));
     margin: auto;
-    border: 1px solid var(--code-border);
-    border-radius: 16px;
-    background: var(--setting-bg);
+    border: 1px solid var(--chat-border);
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--setting-bg) 93%, transparent);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     color: var(--menu-text);
     font-size: 14px;
     line-height: 1.5;
-    box-shadow: 0 16px 56px rgb(var(--shade-rgb, 12 19 35) / 22%);
+    box-shadow: var(--dialog-shadow), var(--surface-highlight);
     overscroll-behavior: contain;
 }
 .app-dialog[open] { display: flex; flex-direction: column; }
-.app-dialog::backdrop { background: var(--dialog-backdrop); }
+.app-dialog::backdrop {
+    background: var(--dialog-backdrop);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
 .dialog-header {
     display: flex;
     flex: none;
     align-items: center;
     gap: 6px;
-    padding: 10px var(--dialog-padding);
+    padding: 12px var(--dialog-padding);
     border-bottom: 1px solid var(--code-border);
 }
-.dialog-header h2 { flex: 1; overflow-wrap: anywhere; }
-.dialog-header h2, .confirm-dialog h2 { font-size: 18px; line-height: 1.4; font-weight: 600; }
+.dialog-header h2 { flex: 1; overflow-wrap: anywhere; letter-spacing: -0.015em; }
+.dialog-header h2, .confirm-dialog h2 { font-size: 17px; line-height: 1.4; font-weight: 650; }
 .dialog-icon {
     flex: none;
     display: grid;
     place-items: center;
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
     border: none;
-    border-radius: 10px;
+    border-radius: 50%;
     background: transparent;
     color: var(--code-muted);
     cursor: pointer;
+    transition:
+        background 0.16s var(--ease-apple),
+        color 0.16s var(--ease-apple),
+        transform 0.22s var(--ease-overshoot);
 }
-.dialog-header > :last-child { margin-right: -10px; }
+.dialog-icon:enabled:active { transform: scale(0.9); }
+.dialog-icon svg { transition: transform 0.28s var(--ease-overshoot); }
+.dialog-header > .dialog-icon:last-child:enabled:hover svg { transform: rotate(90deg); }
+#usage-refresh:enabled:hover svg { transform: rotate(135deg); }
+.dialog-header > :last-child { margin-right: -6px; }
 .dialog-icon svg, .tools-item svg {
-    width: 20px;
-    height: 20px;
+    width: 19px;
+    height: 19px;
     stroke: currentColor;
     fill: none;
     stroke-width: 1.8;
@@ -60,29 +74,32 @@
 }
 .ui-field, .ui-button, .ui-link {
     min-width: 0;
-    min-height: 40px;
+    min-height: 38px;
     padding: 7px 12px;
     border: 1px solid var(--control-line);
-    border-radius: 9px;
+    border-radius: 10px;
     background: var(--setting-bg);
     color: var(--menu-text);
     font: inherit;
     font-size: 14px;
-    line-height: 1.5;
+    line-height: 1.45;
+    transition: border-color 0.16s var(--ease-apple), box-shadow 0.16s var(--ease-apple), background 0.16s var(--ease-apple), transform 0.14s var(--ease-apple);
 }
 .ui-field { width: 100%; background: var(--field-bg); }
+.ui-field:focus { border-color: var(--input-focus); box-shadow: var(--focus-ring); }
 .ui-button, .ui-link, select.ui-field { cursor: pointer; }
 .ui-button { padding-inline: 16px; font-weight: 500; }
-.dialog-actions .ui-button { min-width: 72px; }
+.ui-button:enabled:active { transform: scale(0.97); }
+.dialog-actions .ui-button { min-width: 74px; }
 .dialog-icon:enabled:hover, .ui-button:enabled:hover { background: var(--menu-hover); color: var(--menu-text); }
-.ui-link { color: var(--select-accent); padding-inline: 4px; background: transparent; border: none; }
+.ui-link { color: var(--select-accent); padding-inline: 6px; background: transparent; border: none; font-weight: 500; }
 .ui-link:enabled:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ui-primary, .ui-primary:enabled:hover { color: #fff; background: var(--action-bg); border-color: transparent; }
 .ui-primary:enabled:hover { background: var(--action-hover); }
-.ui-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.ui-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .ui-danger:enabled:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .ui-destructive { --action-bg: var(--destructive-bg); --action-hover: var(--destructive-hover); }
-.app-dialog :is(button, input, select):disabled, .login-card button:disabled { opacity: .55; cursor: default; }
+.app-dialog :is(button, input, select):disabled, .login-card button:disabled { opacity: .52; cursor: default; }
 
 .feedback-icon, .inline-notice { --tone: var(--select-accent); }
 :is(.feedback-icon, .inline-notice)[data-kind="success"] { --tone: var(--success); }
@@ -94,7 +111,8 @@
     align-items: flex-start;
     gap: 8px;
     padding: 10px 12px;
-    border-radius: 9px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--tone) 18%, transparent);
     background: color-mix(in srgb, var(--tone) 9%, var(--setting-bg));
     color: var(--menu-text);
     font-size: 13px;
@@ -106,18 +124,18 @@
 .confirm-dialog h2 { display: flex; gap: 10px; align-items: center; overflow-wrap: anywhere; }
 .confirm-dialog { --dialog-width: 380px; padding: var(--dialog-padding); }
 .confirm-dialog > p {
-    margin-top: 12px;
-    color: var(--menu-text);
-    line-height: 1.65;
+    margin-top: 10px;
+    color: var(--code-muted);
+    line-height: 1.6;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     overflow: auto;
 }
-.confirm-dialog .dialog-actions { border: none; padding: 22px 0 0; }
+.confirm-dialog .dialog-actions { border: none; padding: 20px 0 0; }
 #data-confirm-password-field:not([hidden]) { display: grid; gap: 6px; margin-top: 16px; }
 
 @media (max-width: 600px), (pointer: coarse) {
-    .dialog-header { padding-block: 6px; }
+    .dialog-header { padding-block: 8px; }
     .dialog-icon { width: 44px; height: 44px; }
     .dialog-actions { padding-block: 10px; gap: 8px; }
     .ui-field { font-size: 16px; padding-inline: 10px; }
@@ -125,8 +143,16 @@
     .ui-field, .ui-button, .ui-link { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-    .app-dialog[open] { animation: dialog-in .15s ease-out; }
-    .app-dialog.closing { animation: dialog-out .1s ease-in forwards; }
-    @keyframes dialog-in { from { opacity: 0; transform: translateY(5px); } }
-    @keyframes dialog-out { to { opacity: 0; transform: translateY(4px); } }
+    .app-dialog[open] { animation: dialog-in .28s var(--ease-overshoot); }
+    .app-dialog[open]::backdrop { animation: backdrop-in .24s var(--ease-apple); }
+    .app-dialog.closing { animation: dialog-out .16s ease-in forwards; }
+    .app-dialog.closing::backdrop { animation: backdrop-out .16s ease-in forwards; }
+    @keyframes dialog-in { from { opacity: 0; transform: translateY(14px) scale(0.93); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes dialog-out { to { opacity: 0; transform: translateY(8px) scale(0.96); } }
+    @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes backdrop-out { to { opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ui-field, .ui-button, .ui-link, .dialog-icon, .dialog-icon svg { transition: none; }
+    .ui-button:enabled:active, .dialog-icon:enabled:active, .dialog-header > .dialog-icon:last-child:enabled:hover svg, #usage-refresh:enabled:hover svg { transform: none; }
 }

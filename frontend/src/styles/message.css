@@ -1,6 +1,6 @@
-/* ========== 消息卡片与 Agent 富文本样式 ========== */
+/* ========== iMessage 风格气泡、Markdown 与 Agent 卡片 ========== */
 
-/* --- 空白新对话欢迎态 --- */
+/* --- 空白新对话欢迎态（错落浮现与轻柔呼吸） --- */
 .chat-empty-state {
     min-height: calc(100% - 2rem);
     display: flex;
@@ -14,13 +14,20 @@
 }
 
 .chat-empty-avatar {
-    width: 3.75rem;
-    height: 3.75rem;
-    margin-bottom: 0.85rem;
+    width: 4.35rem;
+    height: 4.35rem;
+    margin-bottom: 1rem;
     border-radius: 50%;
     overflow: hidden;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
-    background: linear-gradient(135deg, #e0e0e0, #f5f5f5);
+    box-shadow: 0 8px 24px rgb(var(--shade-rgb, 15 23 42) / 12%), 0 0 0 1px var(--chat-border);
+    background: linear-gradient(135deg, #e5e5ea, #f5f5f7);
+    animation: emptyPopIn 0.42s var(--ease-overshoot) backwards;
+    transition: transform 0.28s var(--ease-overshoot), box-shadow 0.28s var(--ease-apple);
+}
+
+.chat-empty-avatar:hover {
+    transform: translateY(-3px) scale(1.06) rotate(-3deg);
+    box-shadow: 0 12px 28px rgb(var(--shade-rgb, 15 23 42) / 18%), 0 0 0 1px var(--chat-border);
 }
 
 .chat-empty-avatar img {
@@ -30,32 +37,57 @@
 }
 
 .chat-empty-title {
-    font-size: 1.35rem;
+    font-size: 1.45rem;
     font-weight: 650;
+    letter-spacing: -0.02em;
     margin-bottom: 0.4rem;
+    animation: emptyTextIn 0.38s var(--ease-apple) 0.06s backwards;
 }
 
 .chat-empty-subtitle {
     max-width: 26rem;
-    font-size: 0.9rem;
-    opacity: 0.72;
-    line-height: 1.55;
+    font-size: 0.92rem;
+    color: var(--code-muted);
+    line-height: 1.6;
+    animation: emptyTextIn 0.38s var(--ease-apple) 0.12s backwards;
+}
+
+@keyframes emptyPopIn {
+    from { opacity: 0; transform: translateY(10px) scale(0.86); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes emptyTextIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
 #load-older-turns {
     display: block;
-    margin: 0 auto 0.75rem;
-    padding: 0.35rem 0.8rem;
-    border: 1px solid var(--chat-border);
-    border-radius: 1rem;
-    background: var(--bot-bubble);
+    margin: 0 auto 0.9rem;
+    padding: 0.36rem 0.95rem;
+    border: 1px solid var(--code-border);
+    border-radius: 999px;
+    background: var(--menu-bg);
     color: var(--bot-text);
-    font-size: 0.8rem;
+    font-size: 0.78rem;
+    font-weight: 500;
     cursor: pointer;
+    box-shadow: 0 1px 4px rgb(var(--shade-rgb, 15 23 42) / 5%);
+    transition:
+        background 0.16s var(--ease-apple),
+        border-color 0.16s var(--ease-apple),
+        transform 0.2s var(--ease-overshoot);
 }
 
 #load-older-turns:hover:not(:disabled) {
+    background: var(--setting-bg);
     border-color: var(--input-focus);
+    transform: translateY(-1px);
+}
+
+#load-older-turns:active:not(:disabled) {
+    transform: scale(0.96);
 }
 
 #load-older-turns:disabled {
@@ -67,37 +99,49 @@
 .chat-time-divider {
     display: flex;
     justify-content: center;
-    margin: 0.35rem 0 0.85rem;
+    margin: 0.45rem 0 0.95rem;
+    animation: emptyTextIn 0.26s var(--ease-apple);
 }
 
 .chat-time-divider span {
-    padding: 0.15rem 0.65rem;
+    padding: 0.18rem 0.7rem;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--bot-bubble) 78%, transparent);
-    color: var(--bot-text);
-    opacity: 0.68;
-    font-size: 0.75rem;
+    background: color-mix(in srgb, var(--bot-bubble) 72%, transparent);
+    color: var(--code-muted);
+    font-size: 0.74rem;
+    font-weight: 500;
     line-height: 1.4;
     user-select: none;
 }
 
-/* --- 通用消息样式 --- */
+/* --- 消息气泡弹簧入场动效 --- */
 .user_message,
 .assistant_message {
     display: flex;
     align-items: flex-start;
     margin-bottom: 1.35rem;
-    animation: messageFromRight 0.2s ease-out;
 }
 
-@keyframes messageFromRight {
-    from { opacity: 0; transform: translateX(8px); }
-    to { opacity: 1; transform: translateX(0); }
+.user_message {
+    justify-content: flex-end;
+    transform-origin: 96% 100%;
+    animation: messageUserPop 0.3s var(--ease-apple);
 }
 
-@keyframes messageFromLeft {
-    from { opacity: 0; transform: translateX(-8px); }
-    to { opacity: 1; transform: translateX(0); }
+.assistant_message {
+    flex-direction: column;
+    transform-origin: 4% 0%;
+    animation: messageAssistantPop 0.32s var(--ease-apple);
+}
+
+@keyframes messageUserPop {
+    from { opacity: 0; transform: translateY(10px) translateX(6px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) translateX(0) scale(1); }
+}
+
+@keyframes messageAssistantPop {
+    from { opacity: 0; transform: translateY(10px) translateX(-6px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) translateX(0) scale(1); }
 }
 
 /* --- 头像通用 --- */
@@ -108,8 +152,14 @@
     border-radius: 50%;
     overflow: hidden;
     flex-shrink: 0;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-    background: linear-gradient(135deg, #e0e0e0, #f5f5f5);
+    box-shadow: 0 2px 8px rgb(var(--shade-rgb, 15 23 42) / 10%), 0 0 0 1px var(--chat-border);
+    background: linear-gradient(135deg, #e5e5ea, #f5f5f7);
+    transition: transform 0.22s var(--ease-overshoot);
+}
+
+.user_avatar:hover,
+.assistant_avatar:hover {
+    transform: scale(1.07);
 }
 
 .user_avatar img,
@@ -136,21 +186,19 @@
     max-width: min(90%, 48rem);
 }
 
-/* 两侧气泡共用尺寸，靠近各自头像的上角使用小圆角。 */
+/* iMessage 风格圆角与自然投影 */
 .user_bubble,
 .assistant_card {
     min-width: 0;
     margin-top: 0.1rem;
-    padding: 0.55rem 0.85rem;
-    border-radius: 16px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    padding: 0.62rem 0.95rem;
+    border-radius: 18px;
+    box-shadow: 0 1px 3px rgb(var(--shade-rgb, 15 23 42) / 5%), 0 4px 12px rgb(var(--shade-rgb, 15 23 42) / 5%);
     font-size: var(--chat-font-size, 1rem);
-    line-height: 1.65;
+    line-height: 1.62;
     overflow-wrap: anywhere;
+    transition: box-shadow 0.2s var(--ease-apple);
 }
-
-html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
-html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 
 .user_bubble {
     background: var(--user-bubble);
@@ -161,14 +209,14 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 
 /* 引用内容块 */
 .bubble-quote {
-    margin-bottom: 0.35rem;
-    padding: 0.25rem 0.5rem;
+    margin-bottom: 0.4rem;
+    padding: 0.3rem 0.55rem;
     border-left: 2.5px solid currentColor;
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.06);
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.14);
     font-size: 0.82em;
     line-height: 1.45;
-    opacity: 0.86;
+    opacity: 0.9;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -179,21 +227,26 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
     font-weight: 600;
 }
 
-/* 快捷操作栏（悬浮不撑高消息流） */
+/* 悬浮胶囊操作栏（带弹簧上浮弹出感） */
 .bubble-actions {
     position: absolute;
-    top: calc(100% + 0.18rem);
+    top: calc(100% + 0.25rem);
     display: flex;
     align-items: center;
-    gap: 0.15rem;
-    padding: 0.12rem 0.3rem;
+    gap: 2px;
+    padding: 3px;
     border: 1px solid var(--chat-border);
-    border-radius: 0.5rem;
+    border-radius: 999px;
     background: var(--menu-bg);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    box-shadow: var(--popover-shadow), var(--surface-highlight);
+    backdrop-filter: var(--glass-blur-subtle);
+    -webkit-backdrop-filter: var(--glass-blur-subtle);
     opacity: 0;
+    transform: translateY(5px) scale(0.93);
     pointer-events: none;
-    transition: opacity 0.15s ease;
+    transition:
+        opacity 0.18s var(--ease-apple),
+        transform 0.24s var(--ease-overshoot);
     z-index: 4;
     white-space: nowrap;
 }
@@ -201,43 +254,64 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 .bubble-actions::before {
     content: '';
     position: absolute;
-    inset: -0.3rem 0 auto;
-    height: 0.3rem;
+    inset: -0.35rem 0 auto;
+    height: 0.35rem;
 }
 
-.user-bubble-wrap .bubble-actions { right: 0; }
-.assistant-bubble-wrap .bubble-actions { left: 0; }
+.user-bubble-wrap .bubble-actions { right: 0; transform-origin: top right; }
+.assistant-bubble-wrap .bubble-actions { left: 0; transform-origin: top left; }
 #chatBox :is(.user_message, .assistant_message):last-child:has(.bubble-actions) {
-    margin-bottom: var(--action-space, 3rem);
+    margin-bottom: var(--action-space, 3.1rem);
 }
 
 .bubble-actions:focus-within,
 .bubble-wrap.actions-visible .bubble-actions {
     opacity: 1;
+    transform: translateY(0) scale(1);
     pointer-events: auto;
 }
 
 @media (hover: hover) {
     .bubble-wrap:hover .bubble-actions {
         opacity: 1;
+        transform: translateY(0) scale(1);
         pointer-events: auto;
     }
 }
 
 .bubble-action-btn {
-    min-height: 32px;
-    padding: 4px 10px;
+    min-height: 28px;
+    padding: 3px 11px;
     border: 0;
-    border-radius: 0.35rem;
+    border-radius: 999px;
     background: transparent;
     color: var(--menu-text);
     font: inherit;
-    font-size: 0.8125rem;
+    font-size: 0.78rem;
+    font-weight: 500;
     line-height: 1.35;
     cursor: pointer;
+    transition:
+        background 0.15s var(--ease-apple),
+        color 0.15s var(--ease-apple),
+        transform 0.16s var(--ease-overshoot);
 }
 
-.bubble-action-btn[data-copied="true"] { color: var(--success); }
+.bubble-action-btn:enabled:active {
+    transform: scale(0.92);
+}
+
+.bubble-action-btn[data-copied="true"] {
+    color: var(--success);
+    animation: copyPop 0.28s var(--ease-overshoot);
+}
+
+@keyframes copyPop {
+    0% { transform: scale(0.92); }
+    55% { transform: scale(1.08); }
+    100% { transform: scale(1); }
+}
+
 @media (max-width: 600px), (pointer: coarse) {
     .bubble-action-btn { min-height: 44px; min-width: 52px; }
     #chatBox { --action-space: 3.5rem; }
@@ -258,38 +332,28 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 }
 
 /* ============================
-   用户消息（右侧）
+   用户与助手消息对齐
    ============================ */
-.user_message {
-    justify-content: flex-end;
-}
-
 .user_avatar {
-    margin-left: 0.55rem;
-}
-
-/* ============================
-   助手气泡（左侧，宽度随内容自适应）
-   ============================ */
-.assistant_message {
-    flex-direction: column;
-    animation-name: messageFromLeft;
+    margin-left: 0.6rem;
 }
 
 .assistant_bag {
     display: flex;
     align-items: flex-start;
     width: 100%;
-    gap: 0.55rem;
+    gap: 0.6rem;
 }
 
 .assistant_card {
     display: flex;
     flex-direction: column;
     gap: 0.65rem;
-    width: 100%;
+    width: fit-content;
+    max-width: 100%;
     background: var(--bot-bubble);
     color: var(--bot-text);
+    border: 1px solid var(--chat-border);
     border-top-left-radius: 6px;
 }
 
@@ -303,12 +367,13 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 .md-body > :last-child { margin-bottom: 0; }
 
 .md-body p {
-    margin: 0.5em 0;
+    margin: 0.52em 0;
 }
 
 .md-body :is(h1, h2, h3, h4, h5, h6) {
-    margin: 0.85em 0 0.4em;
+    margin: 0.9em 0 0.42em;
     font-weight: 650;
+    letter-spacing: -0.015em;
     line-height: 1.35;
 }
 
@@ -323,37 +388,38 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 }
 
 .md-body li + li {
-    margin-top: 0.2em;
+    margin-top: 0.22em;
 }
 
 .md-body blockquote {
-    margin: 0.6em 0;
-    padding: 0.35em 0.8em;
+    margin: 0.65em 0;
+    padding: 0.4em 0.85em;
     border-left: 3px solid var(--select-accent);
-    border-radius: 0 6px 6px 0;
-    background: color-mix(in srgb, var(--bot-text) 5%, transparent);
+    border-radius: 0 8px 8px 0;
+    background: color-mix(in srgb, var(--bot-text) 4.5%, transparent);
     opacity: 0.92;
 }
 
 .md-body hr {
-    margin: 0.8em 0;
+    margin: 0.85em 0;
     border: 0;
-    border-top: 1px solid var(--chat-border);
+    border-top: 1px solid var(--code-border);
 }
 
 .md-body a {
     color: var(--select-accent);
     text-decoration: underline;
-    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
 }
 
 .md-body :not(pre) > code {
-    padding: 0.14em 0.38em;
-    border-radius: 5px;
+    padding: 0.14em 0.4em;
+    border-radius: 6px;
     background: var(--code-inline-bg);
     color: var(--code-inline-fg);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    font-size: 0.88em;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    font-size: 0.87em;
 }
 
 /* Markdown 表格 */
@@ -361,7 +427,7 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
     margin: 0.65em 0;
     overflow-x: auto;
     border: 1px solid var(--code-border);
-    border-radius: 8px;
+    border-radius: 12px;
     background: var(--code-bg);
 }
 
@@ -372,7 +438,7 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 }
 
 .md-table-wrap :is(th, td) {
-    padding: 0.45rem 0.7rem;
+    padding: 0.5rem 0.75rem;
     border-bottom: 1px solid var(--code-border);
     border-right: 1px solid var(--code-border);
     text-align: left;
@@ -390,11 +456,11 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 .md-table-wrap .md-align-center { text-align: center; }
 .md-table-wrap .md-align-right { text-align: right; }
 
-/* Markdown 代码块与复制按钮 */
+/* Markdown 代码块（Xcode 风格极简头部与等宽排版） */
 .md-code-block {
     margin: 0.65em 0;
     border: 1px solid var(--code-border);
-    border-radius: 10px;
+    border-radius: 12px;
     background: var(--code-bg);
     overflow: hidden;
 }
@@ -404,29 +470,34 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    padding: 0.35rem 0.75rem;
+    padding: 0.38rem 0.8rem;
     background: var(--code-header-bg);
     border-bottom: 1px solid var(--code-border);
     color: var(--code-muted);
-    font-size: 0.76rem;
+    font-size: 0.75rem;
 }
 
 .md-code-lang {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-weight: 500;
 }
 
 .md-code-copy {
-    min-height: 32px;
-    padding: 0.2rem 0.6rem;
+    min-height: 28px;
+    padding: 0.18rem 0.65rem;
     border: 1px solid var(--code-border);
-    border-radius: 5px;
-    background: transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--setting-bg) 72%, transparent);
     color: inherit;
     font: inherit;
-    font-size: 0.74rem;
+    font-size: 0.73rem;
+    font-weight: 500;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition:
+        background 0.15s var(--ease-apple),
+        color 0.15s var(--ease-apple),
+        border-color 0.15s var(--ease-apple),
+        transform 0.16s var(--ease-overshoot);
 }
 
 .md-code-copy:hover {
@@ -434,19 +505,24 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
     color: var(--code-fg);
 }
 
+.md-code-copy:active {
+    transform: scale(0.94);
+}
+
 .md-code-copy[data-copied="true"] {
-    border-color: color-mix(in srgb, var(--success) 50%, transparent);
+    border-color: color-mix(in srgb, var(--success) 45%, transparent);
     color: var(--success);
+    animation: copyPop 0.28s var(--ease-overshoot);
 }
 
 .md-code-pre {
     margin: 0;
-    padding: 0.75rem 0.9rem;
+    padding: 0.8rem 0.95rem;
     overflow-x: auto;
     color: var(--code-fg);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     font-size: 0.86em;
-    line-height: 1.55;
+    line-height: 1.58;
     white-space: pre;
     overflow-wrap: normal;
 }
@@ -496,31 +572,49 @@ html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 .hljs-addition { color: #116329; background: #dafbe1; }
 .hljs-deletion { color: #82071e; background: #ffebe9; }
 
-/* 黑白主题用字重、灰度和删除线区分语法及变更。 */
-html.theme0 .hljs [class] { color: var(--code-fg); }
-html.theme0 .hljs :is(.hljs-keyword, .hljs-title, .hljs-built_in, .hljs-name) { font-weight: 700; }
-html.theme0 .hljs :is(.hljs-comment, .hljs-quote) { color: var(--code-muted); }
-html.theme0 .hljs :is(.hljs-number, .hljs-string, .hljs-regexp) { color: #505050; }
-html.theme0 .hljs .hljs-addition { background: #e2e2e2; font-weight: 600; }
-html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-through; }
-
-/* --- 可折叠工具调用卡片 --- */
+/* --- 可折叠工具调用卡片（丝滑手风琴展开） --- */
 .tool-card {
+    min-width: min(100%, 19rem);
     border: 1px solid var(--code-border);
-    border-radius: 10px;
+    border-radius: 12px;
     background: var(--tool-bg);
     overflow: hidden;
     font-size: 0.88em;
+    interpolate-size: allow-keywords;
+    animation: toolCardIn 0.26s var(--ease-apple);
+}
+
+@keyframes toolCardIn {
+    from { opacity: 0; transform: translateY(6px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@supports selector(::details-content) {
+    .tool-card::details-content {
+        block-size: 0;
+        opacity: 0;
+        overflow: clip;
+        transition:
+            block-size 0.28s var(--ease-apple),
+            opacity 0.22s var(--ease-apple),
+            content-visibility 0.28s allow-discrete;
+    }
+
+    .tool-card[open]::details-content {
+        block-size: auto;
+        opacity: 1;
+    }
 }
 
 .tool-card-summary {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.48rem 0.75rem;
+    gap: 0.55rem;
+    padding: 0.52rem 0.8rem;
     cursor: pointer;
     user-select: none;
     list-style: none;
+    transition: background 0.16s var(--ease-apple);
 }
 
 .tool-card-summary:focus-visible { outline: 2px solid var(--select-accent); outline-offset: -2px; }
@@ -529,7 +623,7 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
 }
 
 .tool-card-summary:hover {
-    background: color-mix(in srgb, var(--bot-text) 4%, transparent);
+    background: color-mix(in srgb, var(--bot-text) 4.5%, transparent);
 }
 
 .tool-card-chevron {
@@ -538,8 +632,8 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
     border-right: 1.75px solid currentColor;
     border-bottom: 1.75px solid currentColor;
     transform: rotate(-45deg);
-    transition: transform 0.16s ease;
-    opacity: 0.65;
+    transition: transform 0.24s var(--ease-overshoot);
+    opacity: 0.6;
     flex-shrink: 0;
 }
 
@@ -557,21 +651,22 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
 }
 
 .tool-status-badge {
-    background: color-mix(in srgb, currentColor 10%, transparent);
+    background: color-mix(in srgb, currentColor 11%, transparent);
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
-    padding: 0.12rem 0.5rem;
+    padding: 0.14rem 0.55rem;
     border-radius: 999px;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 500;
     line-height: 1.35;
     flex-shrink: 0;
+    transition: color 0.2s var(--ease-apple), background 0.2s var(--ease-apple);
 }
 
 .tool-status-dot {
-    width: 0.48rem;
-    height: 0.48rem;
+    width: 0.45rem;
+    height: 0.45rem;
     border-radius: 50%;
     background: currentColor;
     flex-shrink: 0;
@@ -600,8 +695,17 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
     display: flex;
     flex-direction: column;
     gap: 0.55rem;
-    padding: 0.6rem 0.75rem 0.7rem;
+    padding: 0.65rem 0.8rem 0.75rem;
     border-top: 1px solid var(--code-border);
+}
+
+.tool-card[open] .tool-card-body {
+    animation: toolBodyReveal 0.24s var(--ease-apple);
+}
+
+@keyframes toolBodyReveal {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
 .tool-section {
@@ -611,7 +715,7 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
 }
 
 .tool-section-label {
-    font-size: 0.76rem;
+    font-size: 0.75rem;
     font-weight: 600;
     color: var(--code-muted);
 }
@@ -619,13 +723,13 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
 .tool-pre {
     margin: 0;
     max-height: 14rem;
-    padding: 0.5rem 0.65rem;
+    padding: 0.55rem 0.7rem;
     overflow: auto;
     border: 1px solid var(--code-border);
-    border-radius: 7px;
+    border-radius: 9px;
     background: var(--code-bg);
     color: var(--code-fg);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     font-size: 0.85em;
     line-height: 1.5;
     white-space: pre-wrap;
@@ -640,7 +744,7 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
     width: auto;
     gap: 6px;
     min-height: 42px;
-    padding: 0.55rem 0.9rem;
+    padding: 0.55rem 0.95rem;
 }
 
 .chat-typing-dots .typing-dot {
@@ -673,24 +777,39 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
 }
 
 @keyframes chatTyping {
-    0%, 60%, 100% { opacity: 0.4; transform: translateY(0); }
+    0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
     30% { opacity: 1; transform: translateY(-4px); }
 }
 
 /* --- 响应式调整 --- */
 @media (prefers-reduced-motion: reduce) {
+    .chat-empty-avatar,
+    .chat-empty-title,
+    .chat-empty-subtitle,
+    .chat-time-divider,
     .chat-typing-dots .typing-dot,
     .assistant-step-pending .typing-dot,
-    .tool-status-badge.is-running .tool-status-dot {
-        animation: none;
-    }
-
+    .tool-status-badge.is-running .tool-status-dot,
     .user_message,
     .assistant_message,
+    .user_avatar,
+    .assistant_avatar,
     .bubble-actions,
-    .tool-card-chevron {
-        animation: none;
-        transition: none;
+    .tool-card,
+    .tool-card::details-content,
+    .tool-card[open] .tool-card-body,
+    .tool-card-chevron,
+    .bubble-action-btn,
+    .md-code-copy,
+    #load-older-turns {
+        animation: none !important;
+        transition: none !important;
+    }
+
+    .chat-empty-avatar:hover,
+    .user_avatar:hover,
+    .assistant_avatar:hover {
+        transform: none;
     }
 }
 
@@ -708,13 +827,13 @@ html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-throu
 
     .user_bubble,
     .assistant_card {
-        padding-inline: 0.7rem;
+        padding-inline: 0.8rem;
         font-size: var(--chat-font-size, 0.9375rem);
     }
 
     .user_avatar,
     .assistant_avatar {
-        width: 1.8rem;
-        height: 1.8rem;
+        width: 1.85rem;
+        height: 1.85rem;
     }
 }

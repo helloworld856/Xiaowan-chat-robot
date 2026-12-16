@@ -314,7 +314,9 @@ class ConfigFileTests(unittest.TestCase):
             'DEEPSEEK_API_KEY': 'kept-key', 'TONGYI_API_KEY': 'older-key',
         }, previous=previous))
         state = store.get()
-        self.assertEqual(state.model.model_dump(), model)
+        self.assertEqual(state.model.model_dump(exclude={'temperature', 'max_tokens'}), model)
+        self.assertEqual(state.model.temperature, 0.3)
+        self.assertIsNone(state.model.max_tokens)
         self.assertEqual(state.key_for('tongyi').get_secret_value(), 'json-key')
         self.assertEqual(state.key_for('deepseek').get_secret_value(), 'kept-key')
 

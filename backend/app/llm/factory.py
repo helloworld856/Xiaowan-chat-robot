@@ -5,6 +5,7 @@ from os import getenv
 import httpx
 from app.llm.catalog import ModelAdapter
 from app.llm.public_endpoint import public_http_clients
+from app.llm.schemas import DEFAULT_AGENT_TEMPERATURE
 from app.logger.account_logging import logger
 from app.tools.registry import CHAT_TOOLS
 
@@ -111,7 +112,8 @@ def create_model(model_merchant, api_key, model_name, temperature, max_tokens=No
 
 
 def create_agents(model_merchant: str, api_key: str, model_name: str, *, base_url: str, adapter: ModelAdapter,
-                  public_only: bool = False):
+                  public_only: bool = False, temperature: float = DEFAULT_AGENT_TEMPERATURE,
+                  max_tokens: int | None = None):
     """根据厂商配置创建摘要模型与绑定工具的主 Agent 模型。"""
     try:
         logger.info('初始化模型代理')
@@ -129,7 +131,8 @@ def create_agents(model_merchant: str, api_key: str, model_name: str, *, base_ur
             model_merchant,
             api_key,
             model_name,
-            0.3,
+            temperature,
+            max_tokens=max_tokens,
             base_url=base_url,
             validation_timeout=CHAT_MODEL_TIMEOUT_SECONDS,
             adapter=adapter,

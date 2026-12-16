@@ -4,6 +4,8 @@ export interface ModelInfo {
     model_name: string;
     model_merchant: string;
     base_url?: string;
+    temperature?: number;
+    max_tokens?: number | null;
 }
 
 export interface PersonaInfo {

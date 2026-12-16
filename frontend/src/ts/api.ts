@@ -249,12 +249,19 @@ export function modelAPI(model: ModelInfo, testOnly = false, apiKey?: string, pe
         model_merchant: model.model_merchant,
         model_name: model.model_name,
         ...(model.base_url === undefined ? {} : {base_url: model.base_url}),
+        ...(model.temperature === undefined ? {} : {temperature: model.temperature}),
+        ...(model.max_tokens === undefined ? {} : {max_tokens: model.max_tokens}),
         ...(apiKey === undefined ? {} : {api_key: apiKey})
     };
-    return requestJSON<{status: boolean; info: string}>(`/model${personal ? '/personal' : ''}${testOnly ? '/test' : ''}`, {
+    return requestJSON<{status: boolean; info: string; latency_ms?: number | null}>(`/model${personal ? '/personal' : ''}${testOnly ? '/test' : ''}`, {
         method: 'POST', signal: AbortSignal.timeout(30000),
         body: JSON.stringify(options)
     }, '模型配置请求失败');
+}
+
+export interface ModelPriceHint {
+    input_price: number;
+    output_price: number;
 }
 
 export interface ModelOptions {
@@ -262,10 +269,14 @@ export interface ModelOptions {
     providers: Record<string, {
         default_model: string;
         default_address: string;
+        default_adapter?: 'openai' | 'dashscope';
         names: string[];
         saved_model: string | null;
         saved_address: string | null;
+        saved_temperature?: number;
+        saved_max_tokens?: number | null;
         has_saved_key: boolean;
+        prices?: Record<string, ModelPriceHint>;
     }>;
 }
 export interface SavedSettings {

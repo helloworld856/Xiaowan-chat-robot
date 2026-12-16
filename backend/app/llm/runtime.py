@@ -16,7 +16,7 @@ from app.llm.admin_models import AdminModelFile, AdminModelStore
 from app.llm.catalog import ModelEndpoint
 from app.llm.personal_models import PersonalModel, PersonalModelAddressChange, PersonalModelStore
 from app.llm.public_endpoint import PublicEndpointError
-from app.llm.schemas import ModelSettings
+from app.llm.schemas import DEFAULT_AGENT_TEMPERATURE, ModelSettings, agent_generation_kwargs
 from app.logger.account_logging import discard_logs_after, log_event, logger
 
 
@@ -29,6 +29,7 @@ AgentSet = tuple[Runnable, Runnable]
 class ModelConfigResponse(BaseModel):
     status: bool
     info: str
+    latency_ms: int | None = None
 
 
 class ModelValidationBusy(Exception):
@@ -92,17 +93,20 @@ class ModelConfigurationService:
         self._validation_pool.shutdown(cancel_futures=True)
         self.personal_models.close()
 
-    def _validate_connection(self, client) -> None:
+    def _validate_connection(self, client) -> int:
         if not self._validation_slots.acquire(blocking=False):
             raise ModelValidationBusy
 
         cancelled = Event()
 
-        def invoke():
+        def invoke() -> int:
             with discard_logs_after(cancelled):
                 logger.info('模型连接测试开始')
+                started = monotonic()
                 client.invoke('hi')
+                elapsed_ms = max(1, round((monotonic() - started) * 1000))
                 logger.info('模型连接测试完成')
+                return elapsed_ms
 
         try:
             future = self._validation_pool.submit(copy_context().run, invoke)
@@ -112,7 +116,7 @@ class ModelConfigurationService:
         # 请求超时也要等探测线程退出，再归还验证名额。
         future.add_done_callback(lambda _: self._validation_slots.release())
         try:
-            future.result(timeout=VALIDATION_TIMEOUT_SECONDS)
+            return future.result(timeout=VALIDATION_TIMEOUT_SECONDS)
         except TimeoutError:
             # 超时的线程可能继续执行，避免它在请求结束和账号注销后重新打开日志。
             cancelled.set()
@@ -139,8 +143,11 @@ class ModelConfigurationService:
                 logger.warning('未配置已保存模型所需的管理员 API Key')
                 return
             endpoint = self._admin_endpoint(model)
-            agents = factory.create_agents(model.model_merchant, key.get_secret_value(), model.model_name,
-                                           base_url=endpoint.base_url, adapter=endpoint.adapter)
+            agents = factory.create_agents(
+                model.model_merchant, key.get_secret_value(), model.model_name,
+                base_url=endpoint.base_url, adapter=endpoint.adapter,
+                **agent_generation_kwargs(model.temperature, model.max_tokens),
+            )
             # 启动时从已保存配置装配代理，连接探测留给显式测试或保存。
             self.admin_runtime.publish(model, agents)
             log_event('startup_model_loaded', system=True, provider=model.model_merchant, model=model.model_name)
@@ -168,12 +175,29 @@ class ModelConfigurationService:
         if not self.personal_models.catalog.allows(merchant, name):
             return _configuration_failure('model_not_allowed', '请选择全局配置中该厂商的模型')
         use_saved_address = 'base_url' not in model.model_fields_set
+        use_saved_temperature = 'temperature' not in model.model_fields_set
+        use_saved_max_tokens = 'max_tokens' not in model.model_fields_set
         try:
-            saved = self.admin_models.get() if use_saved_address or new_key is None else None
+            if use_saved_address or new_key is None:
+                saved = self.admin_models.get()
+            elif use_saved_temperature or use_saved_max_tokens:
+                try:
+                    saved = self.admin_models.get()
+                except ValueError:
+                    saved = None
+            else:
+                saved = None
             entry = saved.providers.get(merchant) if saved is not None else None
             saved_address = entry.base_url if entry is not None else ''
+            updates = {}
             if use_saved_address:
-                model = model.model_copy(update={'base_url': saved_address})
+                updates['base_url'] = saved_address
+            if use_saved_temperature and entry is not None:
+                updates['temperature'] = entry.temperature
+            if use_saved_max_tokens and entry is not None:
+                updates['max_tokens'] = entry.max_tokens
+            if updates:
+                model = model.model_copy(update=updates)
             endpoint = self._admin_endpoint(model)
             key = new_key if new_key is not None else saved.key_for(merchant)
             if key is None:
@@ -184,9 +208,12 @@ class ModelConfigurationService:
                 if endpoint.base_url != stored_endpoint:
                     return _configuration_failure('key_required_for_new_address', '更换接口地址时，请重新填写此地址的 API Key')
                 model = model.model_copy(update={'base_url': saved_address})
-            agents = self._prepare_model(merchant, key.get_secret_value(), name, endpoint, activate=activate)
+            agents, latency_ms = self._prepare_model(
+                merchant, key.get_secret_value(), name, endpoint, activate=activate,
+                temperature=model.temperature, max_tokens=model.max_tokens,
+            )
             if agents is None:
-                return ModelConfigResponse(status=True, info='连接测试通过，模型配置尚未修改')
+                return ModelConfigResponse(status=True, info='连接测试通过，模型配置尚未修改', latency_ms=latency_ms)
 
             remaining = deadline - monotonic()
             if remaining <= 0 or not self.admin_runtime.lock.acquire(timeout=remaining):
@@ -207,7 +234,7 @@ class ModelConfigurationService:
                 self.admin_runtime.lock.release()
 
             log_event('admin_model_activated', provider=merchant, model=name)
-            return ModelConfigResponse(status=True, info=f'已切换到 {merchant}/{name}')
+            return ModelConfigResponse(status=True, info=f'已切换到 {merchant}/{name}', latency_ms=latency_ms)
         except AdminEndpointNotAllowed as error:
             return _configuration_failure('endpoint_not_allowed', str(error), error)
         except Exception as error:
@@ -220,13 +247,14 @@ class ModelConfigurationService:
             selected = self.personal_models.selection(user_id, model)
             if selected is None:
                 return _configuration_failure('missing_key', '请先填写此厂商的 API Key')
-            agents = self._prepare_model(
+            agents, latency_ms = self._prepare_model(
                 selected.model_merchant, selected.api_key.get_secret_value(), selected.model_name,
                 ModelEndpoint(base_url=selected.base_url, adapter=selected.adapter), activate=activate,
-                public_only=selected.public_only,
+                public_only=selected.public_only, temperature=selected.temperature,
+                max_tokens=selected.max_tokens,
             )
             if agents is None:
-                return ModelConfigResponse(status=True, info='连接测试通过')
+                return ModelConfigResponse(status=True, info='连接测试通过', latency_ms=latency_ms)
             try:
                 saved = self.personal_models.update(user_id, model, agents, checked=selected)
             except PersonalModelAddressChange:
@@ -235,20 +263,25 @@ class ModelConfigurationService:
                 return _configuration_failure('personal_save_failed', '个人模型保存失败，请稍后重试', error)
             if not saved:
                 return _configuration_failure('configuration_changed', '此模型的配置已更新，请重新测试或保存')
-            return ModelConfigResponse(status=True, info='个人模型已保存')
+            return ModelConfigResponse(status=True, info='个人模型已保存', latency_ms=latency_ms)
         except PersonalModelAddressChange as error:
             return _configuration_failure('key_required_for_new_address', str(error), error)
         except Exception as error:
             return _connection_failure(error)
 
     def _prepare_model(self, merchant: str, key: str, name: str, endpoint: ModelEndpoint, *,
-                       activate: bool, public_only: bool = False) -> AgentSet | None:
+                       activate: bool, public_only: bool = False,
+                       temperature: float = DEFAULT_AGENT_TEMPERATURE,
+                       max_tokens: int | None = None) -> tuple[AgentSet | None, int]:
         client = factory.create_model(
             merchant, key, name, 0.1, max_tokens=10, base_url=endpoint.base_url,
             validation_timeout=8, adapter=endpoint.adapter, public_only=public_only,
         )
-        self._validate_connection(client)
+        latency_ms = self._validate_connection(client)
         if not activate:
-            return None
-        return factory.create_agents(merchant, key, name, base_url=endpoint.base_url, adapter=endpoint.adapter,
-                                     public_only=public_only)
+            return None, latency_ms
+        agents = factory.create_agents(
+            merchant, key, name, base_url=endpoint.base_url, adapter=endpoint.adapter,
+            public_only=public_only, **agent_generation_kwargs(temperature, max_tokens),
+        )
+        return agents, latency_ms

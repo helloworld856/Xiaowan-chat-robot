@@ -23,7 +23,15 @@ from app.llm.catalog import (
     migration_model_name,
 )
 from app.llm.public_endpoint import PublicEndpoint
-from app.llm.schemas import ApiKey, ModelSelection, ModelSettings
+from app.llm.schemas import (
+    AgentMaxTokens,
+    AgentTemperature,
+    ApiKey,
+    DEFAULT_AGENT_TEMPERATURE,
+    ModelSelection,
+    ModelSettings,
+    agent_generation_kwargs,
+)
 from app.logger.account_logging import logger
 from app.utils.files import backup_provider_migration, protect_file, read_text, replace_json
 
@@ -35,6 +43,8 @@ class PersonalModelAddressChange(ValueError):
 class PersonalModel(ModelSelection):
     api_key: ApiKey | None = None
     base_url: BaseURL | None = None
+    temperature: AgentTemperature | None = None
+    max_tokens: AgentMaxTokens | None = None
 
 
 class ActivePersonalModel(ModelSettings):
@@ -43,14 +53,26 @@ class ActivePersonalModel(ModelSettings):
     public_only: bool = False
 
     def public_model(self) -> ModelSettings:
-        return ModelSettings(model_merchant=self.model_merchant, model_name=self.model_name,
-                             base_url=self.base_url)
+        return ModelSettings(
+            model_merchant=self.model_merchant,
+            model_name=self.model_name,
+            base_url=self.base_url,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
+        )
 
     def create_agents(self):
         from app.llm.factory import create_agents
 
-        return create_agents(self.model_merchant, self.api_key.get_secret_value(), self.model_name,
-                             base_url=self.base_url, adapter=self.adapter, public_only=self.public_only)
+        return create_agents(
+            self.model_merchant,
+            self.api_key.get_secret_value(),
+            self.model_name,
+            base_url=self.base_url,
+            adapter=self.adapter,
+            public_only=self.public_only,
+            **agent_generation_kwargs(self.temperature, self.max_tokens),
+        )
 
 
 class _PersonalEntry(ModelEndpoint):
@@ -62,6 +84,8 @@ class _ProviderEntry(BaseModel):
     model_name: str = Field(min_length=1, max_length=200)
     base_url: BaseURL = Field(min_length=1)
     api_key: ApiKey | None = None
+    temperature: AgentTemperature = DEFAULT_AGENT_TEMPERATURE
+    max_tokens: AgentMaxTokens | None = None
 
 
 class _PersonalSettings(BaseModel):
@@ -199,8 +223,13 @@ class PersonalModelStore:
         if not settings.public_overrides:
             data.pop('public_overrides')
         for merchant, entry in settings.providers.items():
+            provider_data = data['providers'][merchant]
             if entry.api_key is not None:
-                data['providers'][merchant]['api_key'] = entry.api_key.get_secret_value()
+                provider_data['api_key'] = entry.api_key.get_secret_value()
+            if entry.temperature == DEFAULT_AGENT_TEMPERATURE:
+                provider_data.pop('temperature', None)
+            if entry.max_tokens is None:
+                provider_data.pop('max_tokens', None)
         replace_json(path, data)
 
     def _defaults(self) -> _PersonalSettings:
@@ -255,9 +284,24 @@ class PersonalModelStore:
             raise PersonalModelAddressChange('更换接口地址时，请重新填写此地址的 API Key')
         if public_only:
             PublicEndpoint(base_url)
-        return ActivePersonalModel(model_merchant=merchant, model_name=name, api_key=key,
-                                   base_url=base_url, adapter='openai' if public_only else endpoint.adapter,
-                                   public_only=public_only)
+        if 'temperature' in model.model_fields_set and model.temperature is not None:
+            temperature = model.temperature
+        else:
+            temperature = saved.temperature if saved else DEFAULT_AGENT_TEMPERATURE
+        if 'max_tokens' in model.model_fields_set:
+            max_tokens = model.max_tokens
+        else:
+            max_tokens = saved.max_tokens if saved else None
+        return ActivePersonalModel(
+            model_merchant=merchant,
+            model_name=name,
+            api_key=key,
+            base_url=base_url,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            adapter='openai' if public_only else endpoint.adapter,
+            public_only=public_only,
+        )
 
     def _active(self, settings: _PersonalSettings) -> ActivePersonalModel | None:
         merchant = settings.active_provider
@@ -297,6 +341,19 @@ class PersonalModelStore:
             return {merchant: (entry.model_name, entry.base_url, entry.api_key is not None)
                     for merchant, entry in self._read(user_id, persist=False).providers.items()}
 
+    def saved_provider_details(self, user_id: int) -> dict[ModelMerchant, tuple[str, str, bool, float, int | None]]:
+        with self.paths.lock(user_id):
+            return {
+                merchant: (
+                    entry.model_name,
+                    entry.base_url,
+                    entry.api_key is not None,
+                    entry.temperature,
+                    entry.max_tokens,
+                )
+                for merchant, entry in self._read(user_id, persist=False).providers.items()
+            }
+
     def update(self, user_id: int, model: PersonalModel, agents, *, checked: ActivePersonalModel | None = None) -> bool:
         with ExitStack() as cleanup, self.paths.lock(user_id):
             settings = self._read(user_id, persist=False)
@@ -310,7 +367,11 @@ class PersonalModelStore:
             else:
                 settings.public_overrides.discard(merchant)
             settings.providers[merchant] = _ProviderEntry(
-                model_name=name, base_url=resolved.base_url, api_key=resolved.api_key,
+                model_name=name,
+                base_url=resolved.base_url,
+                api_key=resolved.api_key,
+                temperature=resolved.temperature,
+                max_tokens=resolved.max_tokens,
             )
             self.paths.ensure_directory(user_id)
             self._write(self.path_for(user_id), settings)

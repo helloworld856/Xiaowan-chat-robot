@@ -1,22 +1,133 @@
-#setting-container { --dialog-width: 540px; }
-.setting-content, #model-config-form {
+/* ========== macOS 系统设置极简分组与同窗推页 ========== */
+#setting-container { --dialog-width: 530px; }
+
+.setting-content[hidden],
+#model-config-form[hidden] {
+    display: none;
+}
+
+.setting-content,
+#model-config-form {
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 16px var(--dialog-padding);
+    padding: 18px var(--dialog-padding);
 }
-.setting-content h3, #preferences-fields legend { font-size: 16px; font-weight: 600; }
-#model-info-view { display: grid; grid-template-columns: 1fr auto; align-items: center; row-gap: 10px; }
-#open-modify-btn { grid-column: 2; grid-row: 1; }
-.info-item, .preference-row, #chat-settings-panel, .model-address-heading, .model-key-field {
+
+.setting-content:not([hidden]) {
+    animation: settingsPagePop 0.22s var(--ease-apple);
+}
+
+#model-config-form:not([hidden]) {
+    animation: settingsPagePush 0.24s var(--ease-apple);
+}
+
+@keyframes settingsPagePush {
+    from { opacity: 0; transform: translateX(14px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes settingsPagePop {
+    from { opacity: 0; transform: translateX(-12px); }
+    to { opacity: 1; transform: translateX(0); }
+}
+
+.settings-back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: -8px;
+    padding-inline: 6px 8px;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.settings-back-btn svg {
+    width: 17px;
+    height: 17px;
+    transition: transform 0.18s var(--ease-overshoot);
+}
+
+.settings-back-btn:enabled:hover svg {
+    transform: translateX(-2px);
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+}
+
+.setting-content h3,
+#preferences-fields legend {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--code-muted);
+    letter-spacing: 0.01em;
+}
+
+/* --- 设置首页：模型连接概览 --- */
+#model-info-view {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    row-gap: 0;
+}
+
+#model-info-view h3 { margin-bottom: 10px; }
+
+#open-modify-btn {
+    grid-column: 2;
+    grid-row: 1;
+    margin-bottom: 10px;
+    min-height: 34px;
+    padding-inline: 13px;
+    font-size: 13px;
+}
+
+.info-item,
+.preference-row,
+#chat-settings-panel,
+.model-address-heading,
+.model-key-field {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 12px;
 }
-.info-item { grid-column: 1 / -1; }
+
+.info-item {
+    grid-column: 1 / -1;
+    padding: 10px 14px;
+    background: var(--group-bg);
+    border-inline: 1px solid var(--group-border);
+}
+
+.info-item:first-of-type {
+    border-top: 1px solid var(--group-border);
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+}
+
+.info-item:last-of-type {
+    border-bottom: 1px solid var(--group-border);
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+}
+
+.info-item + .info-item {
+    border-top: 1px solid var(--code-border);
+}
+
 .info-item > :first-child { flex: none; color: var(--code-muted); }
-.info-item > :last-child { overflow-wrap: anywhere; text-align: right; }
-#display-model-status.ready { color: var(--success); }
+.info-item > :last-child { overflow-wrap: anywhere; text-align: right; font-weight: 500; }
+
+#display-model-status.ready { color: var(--success); font-weight: 600; }
 #display-model-status.ready::before {
     content: '';
     display: inline-block;
@@ -25,29 +136,204 @@
     margin-right: 6px;
     border-radius: 50%;
     background: currentColor;
-    vertical-align: 2px;
+    vertical-align: 1.5px;
 }
-#preferences-panel, #chat-settings-panel { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--code-border); }
+
+/* --- 偏好与分组行 --- */
+#preferences-panel,
+#chat-settings-panel {
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid var(--code-border);
+}
 #preferences-fields { border: none; min-width: 0; }
-.preference-row { margin-top: 8px; }
-.preference-row .settings-select { width: min(62%, 180px); }
+#preferences-fields legend { margin-bottom: 10px; }
+
+.preference-row {
+    padding: 9px 14px;
+    background: var(--group-bg);
+    border-inline: 1px solid var(--group-border);
+}
+.preference-row:first-of-type {
+    border-top: 1px solid var(--group-border);
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+}
+.preference-row:last-of-type {
+    border-bottom: 1px solid var(--group-border);
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+}
+.preference-row + .preference-row {
+    border-top: 1px solid var(--code-border);
+}
+.preference-row .settings-select { width: min(62%, 184px); }
 #save-preferences { display: block; margin: 14px 0 0 auto; }
+
+/* --- 模型编辑页：极简分段切换与对齐表单 --- */
 .form-group { display: grid; gap: 6px; }
 .form-group + .form-group { margin-top: 14px; }
+.form-group label { font-size: 13.5px; font-weight: 500; color: var(--menu-text); }
+
+/* Apple Segmented Control 服务商切换器 */
+.provider-segmented {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 3px;
+    padding: 3px;
+    border-radius: 11px;
+    background: var(--group-bg);
+    border: 1px solid var(--group-border);
+}
+
+.provider-segment {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--code-muted);
+    font: inherit;
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background 0.18s var(--ease-apple),
+        color 0.18s var(--ease-apple),
+        box-shadow 0.18s var(--ease-apple);
+}
+
+.provider-segment:enabled:hover {
+    color: var(--menu-text);
+}
+
+.provider-segment.active {
+    background: var(--setting-bg);
+    color: var(--menu-text);
+    font-weight: 600;
+    box-shadow: 0 1px 4px rgb(var(--shade-rgb, 15 23 42) / 10%);
+}
+
+.provider-saved-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--success);
+}
+
+.model-price-inline {
+    font-size: 12px;
+    color: var(--code-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.address-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.address-actions .ui-link {
+    min-height: 24px;
+    padding: 0 4px;
+    font-size: 12.5px;
+}
+
 .model-key-field button { flex: none; }
 #model-api-key::-ms-reveal { display: none; }
-#model-config-form .dialog-actions { border: 0; padding: 22px 0 0; }
-@media (max-height: 720px) and (min-width: 601px) {
-    .setting-content { padding-block: 12px; }
-    #model-info-view { row-gap: 6px; }
-    #preferences-panel, #chat-settings-panel { margin-top: 12px; padding-top: 12px; }
-    .preference-row { margin-top: 6px; }
+
+/* 生成参数两行分组 */
+.model-params-group {
+    margin-top: 16px;
 }
+
+.model-params-group label {
+    font-size: 14px;
+    color: var(--menu-text);
+}
+
+.temp-slider-control {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: min(62%, 184px);
+}
+
+.temp-number {
+    flex: none;
+    min-width: 2.1ch;
+    text-align: right;
+    font-size: 13.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--menu-text);
+}
+
+/* 内联测试结果条 */
+.model-feedback-banner {
+    margin-top: 14px;
+    animation: feedbackSlideIn 0.2s var(--ease-apple);
+}
+
+.model-feedback-banner > div {
+    flex: 1;
+    min-width: 0;
+}
+
+.feedback-banner-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.latency-text {
+    flex: none;
+    font-size: 12px;
+    opacity: 0.78;
+    font-variant-numeric: tabular-nums;
+}
+
+@keyframes feedbackSlideIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+#model-config-form .dialog-actions { border: 0; padding: 20px 0 0; }
+
+@media (max-height: 720px) and (min-width: 601px) {
+    .setting-content, #model-config-form { padding-block: 14px; }
+    .info-item, .preference-row { padding-block: 7px; }
+    #preferences-panel, #chat-settings-panel { margin-top: 14px; padding-top: 14px; }
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+    .provider-segment { min-height: 40px; }
+    .address-actions .ui-link { min-height: 36px; }
+}
+
 @media (max-width: 400px) {
     #model-config-form .dialog-actions .ui-button { min-width: 0; padding-inline: 10px; }
-    .preference-row { gap: 6px; }
+    .preference-row { gap: 6px; padding-inline: 10px; }
 }
-/* 支持自定义选择器时，展开列表沿用设置界面的配色。 */
+
+@media (prefers-reduced-motion: reduce) {
+    .setting-content:not([hidden]),
+    #model-config-form:not([hidden]),
+    .model-feedback-banner {
+        animation: none;
+    }
+    .provider-segment,
+    .settings-back-btn svg {
+        transition: none;
+    }
+}
+
+/* 支持自定义选择器时，展开列表沿用毛玻璃弹出面板材质。 */
 @supports (appearance: base-select) and selector(select::picker(select)) {
     .settings-select, .settings-select::picker(select) { appearance: base-select; }
     .settings-select { align-items: center; gap: 0.6rem; }
@@ -72,18 +358,20 @@
         max-block-size: min(17rem, 50dvh);
         margin-block: 0.35rem;
         padding: 0.3rem;
-        border: 1px solid color-mix(in srgb, var(--select-accent) 18%, transparent);
-        border-radius: 0.85rem;
-        background: color-mix(in srgb, var(--setting-bg) 98%, var(--select-accent));
+        border: 1px solid var(--chat-border);
+        border-radius: 14px;
+        background: var(--menu-bg);
+        backdrop-filter: var(--glass-blur);
+        -webkit-backdrop-filter: var(--glass-blur);
         color: var(--menu-text);
-        box-shadow: 0 10px 28px rgb(var(--shade-rgb, 25 39 55) / 16%), 0 2px 5px rgb(var(--shade-rgb, 25 39 55) / 7%);
+        box-shadow: var(--popover-shadow);
         overflow: auto;
     }
     .settings-select option {
         min-block-size: 2.25rem;
         gap: 0.65rem;
-        padding: 0.45rem 0.6rem;
-        border-radius: 0.55rem;
+        padding: 0.45rem 0.65rem;
+        border-radius: 8px;
         white-space: normal;
         overflow-wrap: anywhere;
         cursor: pointer;
@@ -94,8 +382,8 @@
         font-weight: 600;
     }
     .settings-select option:enabled:hover, .settings-select option:focus-visible {
-        background: color-mix(in srgb, var(--select-accent) 9%, var(--setting-bg));
-        outline: 1px solid color-mix(in srgb, var(--select-accent) 55%, transparent);
+        background: var(--menu-hover);
+        outline: 1px solid color-mix(in srgb, var(--select-accent) 45%, transparent);
         outline-offset: -1px;
     }
     .settings-select option::checkmark {

@@ -1,162 +1,218 @@
-/* ========== 主题色管理 ========== */
+/* ========== 主题色与光学材质 Token ========== */
 
-/* 组件统一读取这些颜色和阴影变量，主题只改变量值。 */
+/* 组件统一读取这些颜色、材质与动效变量，主题仅覆盖对应色板。 */
 :root {
     --action-bg: var(--select-accent);
-    --action-hover: color-mix(in srgb, var(--action-bg) 85%, black);
-    --destructive-bg: #b32b36;
-    --destructive-hover: #99222d;
+    --action-hover: color-mix(in srgb, var(--action-bg) 86%, black);
+    --destructive-bg: #d92d38;
+    --destructive-hover: #be1f2a;
     --danger: var(--destructive-bg);
-    --success: #137459;
-    --warning: #925109;
+    --success: #147a57;
+    --warning: #9c5607;
     --field-bg: #fff;
-    --control-line: #c4cdd9;
-    --dialog-backdrop: rgb(14 22 36 / 36%);
-    --scroll-track: rgba(0, 0, 0, 0.05);
-    --menu-text: #333;
+    --control-line: rgba(0, 0, 0, 0.13);
+    --dialog-backdrop: rgb(14 22 36 / 32%);
+    --scroll-track: transparent;
+    --menu-text: #1d1d1f;
+
+    /* 苹果风格材质、圆角与动效曲线 */
+    --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+    --ease-overshoot: cubic-bezier(0.34, 1.45, 0.64, 1);
+    --glass-blur: saturate(180%) blur(22px);
+    --glass-blur-subtle: saturate(150%) blur(14px);
+    --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    --popover-shadow:
+        0 4px 16px rgb(var(--shade-rgb, 15 23 42) / 9%),
+        0 14px 36px rgb(var(--shade-rgb, 15 23 42) / 14%);
+    --dialog-shadow:
+        0 0 0 1px color-mix(in srgb, var(--code-border) 80%, transparent),
+        0 24px 64px rgb(var(--shade-rgb, 15 23 42) / 20%),
+        0 4px 16px rgb(var(--shade-rgb, 15 23 42) / 7%);
+    --focus-ring: 0 0 0 3.5px color-mix(in srgb, var(--select-accent) 20%, transparent);
+    --group-bg: rgba(0, 0, 0, 0.032);
+    --group-border: rgba(0, 0, 0, 0.065);
 
     /* 代码与工具卡片 */
-    --code-bg: #f6f8fa;
-    --code-header-bg: #eef2f6;
-    --code-border: #d8e0ea;
-    --code-fg: #1f2328;
-    --code-muted: #57606a;
-    --code-inline-bg: rgba(31, 35, 40, 0.08);
-    --code-inline-fg: #1f2328;
-    --tool-bg: rgba(255, 255, 255, 0.72);
+    --code-bg: #f6f7f9;
+    --code-header-bg: #eceef2;
+    --code-border: rgba(0, 0, 0, 0.085);
+    --code-fg: #1d1d1f;
+    --code-muted: #6e6e73;
+    --code-inline-bg: rgba(29, 29, 31, 0.07);
+    --code-inline-fg: #1d1d1f;
+    --tool-bg: rgba(255, 255, 255, 0.76);
 }
 
-/* 默认白 */
+/* 朗朗白日（Bright Clear Daylight，新账号默认） */
 html.theme0 {
-    --bg-gradient: #f7f7f7;
-    --chat-bg: #fff;
-    --chat-border: #e1e1e1;
-    --chat-shadow: 0 4px 20px rgb(0 0 0 / 5%);
-    --shade-rgb: 0 0 0;
+    --bg-gradient:
+        radial-gradient(at 14% 10%, #fff8e2 0%, transparent 48%),
+        radial-gradient(at 88% 12%, #e3f0ff 0%, transparent 48%),
+        radial-gradient(at 50% 90%, #eef5fc 0%, transparent 55%),
+        linear-gradient(160deg, #ffffff 0%, #f7f9fd 55%, #eef4fb 100%);
+    --chat-bg: rgba(255, 255, 255, 0.88);
+    --chat-border: rgba(18, 42, 74, 0.08);
+    --chat-shadow:
+        0 4px 18px rgb(18 42 74 / 5%),
+        0 18px 46px rgb(18 42 74 / 8%);
+    --shade-rgb: 18 42 74;
 
-    --user-bubble: #222;
-    --user-text: #fff;
-    --bot-bubble: #f2f2f2;
-    --bot-text: #202020;
+    --user-bubble: #1e63db;
+    --user-text: #ffffff;
+    --bot-bubble: #f5f7fb;
+    --bot-text: #1d1d1f;
 
-    --input-bg: #fff;
-    --input-border: #c6c6c6;
-    --input-focus: #555;
-    --control-line: #d0d0d0;
-    --select-accent: #191919;
-    --action-hover: #393939;
-    --success: #303030;
-    --warning: #444;
+    --input-bg: rgba(255, 255, 255, 0.9);
+    --input-border: rgba(24, 86, 196, 0.16);
+    --input-focus: rgba(24, 86, 196, 0.45);
+    --control-line: rgba(18, 42, 74, 0.13);
+    --select-accent: #1856c4;
+    --action-hover: #2d70e3;
+    --success: #147a57;
+    --warning: #9c5607;
 
-    --scroll-thumb: #c4c4c4;
-    --scroll-thumb-hover: #909090;
-    --menu-bg: #fff;
-    --menu-hover: #f0f0f0;
-    --menu-text: #202020;
-    --setting-bg: #fff;
-    --dialog-backdrop: rgb(0 0 0 / 34%);
+    --scroll-thumb: rgba(18, 42, 74, 0.18);
+    --scroll-thumb-hover: rgba(18, 42, 74, 0.34);
+    --menu-bg: rgba(255, 255, 255, 0.86);
+    --menu-hover: rgba(24, 86, 196, 0.075);
+    --menu-text: #1d1d1f;
+    --setting-bg: #ffffff;
+    --group-bg: #f4f7fb;
+    --group-border: rgba(18, 42, 74, 0.065);
+    --dialog-backdrop: rgb(14 28 48 / 28%);
 
-    --code-bg: #fafafa;
-    --code-header-bg: #ededed;
-    --code-border: #dedede;
-    --code-fg: #202020;
-    --code-muted: #626262;
-    --code-inline-bg: rgb(0 0 0 / 7%);
-    --code-inline-fg: #161616;
+    --code-bg: #f6f8fb;
+    --code-header-bg: #edf1f7;
+    --code-border: rgba(18, 42, 74, 0.09);
+    --code-fg: #1d1d1f;
+    --code-muted: #666c75;
+    --code-inline-bg: rgb(18 42 74 / 6.5%);
+    --code-inline-fg: #1d1d1f;
+    --tool-bg: rgba(255, 255, 255, 0.8);
     accent-color: var(--select-accent);
 }
 
-html.theme0 ::selection { background: #222; color: #fff; }
-html.theme0 .user_bubble ::selection { background: #fff; color: #111; }
+html.theme0 ::selection { background: #1e63db; color: #fff; }
+html.theme0 .user_bubble ::selection { background: #fff; color: #1856c4; }
 
-/* 海阔天空 */
+/* 海阔天空（弥散晴空蓝） */
 html.theme1 {
-    /* 背景 */
-    --bg-gradient: linear-gradient(135deg, rgb(205, 228, 236) 0%, rgb(148, 209, 234) 50%, rgb(66, 186, 234) 100%);
+    --bg-gradient:
+        radial-gradient(at 15% 15%, #e8f4ff 0%, transparent 55%),
+        radial-gradient(at 85% 20%, #d2eaff 0%, transparent 52%),
+        radial-gradient(at 55% 88%, #c6e2ff 0%, transparent 58%),
+        linear-gradient(145deg, #eef6ff 0%, #d5eaff 50%, #bedeff 100%);
 
-    /* 聊天容器 */
-    --chat-bg: rgba(255, 255, 255, 0.752);
-    --chat-border: rgba(255, 255, 255, 0.3);
-    --chat-shadow: 0 8px 32px rgba(31, 38, 135, 0.15);
+    --chat-bg: rgba(255, 255, 255, 0.76);
+    --chat-border: rgba(255, 255, 255, 0.68);
+    --chat-shadow:
+        0 4px 18px rgba(10, 58, 122, 0.055),
+        0 18px 44px rgba(10, 58, 122, 0.095);
+    --shade-rgb: 14 45 92;
 
-    /* 消息气泡 */
-    --user-bubble: skyblue;
-    --user-text: #12374b;
-    --bot-bubble: rgba(255, 255, 255, 0.95);
-    --bot-text: #333;
+    --user-bubble: #0071e3;
+    --user-text: #ffffff;
+    --bot-bubble: rgba(255, 255, 255, 0.9);
+    --bot-text: #1c2430;
 
-    /* 输入区域 */
-    --input-bg: rgba(255, 255, 255, 0.9);
-    --input-border: rgba(102, 126, 234, 0.3);
-    --input-focus: rgba(102, 126, 234, 0.5);
+    --input-bg: rgba(255, 255, 255, 0.86);
+    --input-border: rgba(0, 113, 227, 0.18);
+    --input-focus: rgba(0, 113, 227, 0.45);
+    --control-line: rgba(14, 45, 92, 0.14);
 
-    /* 滚动条 */
-    --scroll-track: rgba(0, 0, 0, 0.05);
-    --scroll-thumb: rgba(102, 126, 234, 0.3);
-    --scroll-thumb-hover: rgba(102, 126, 234, 0.5);
+    --scroll-thumb: rgba(0, 102, 204, 0.22);
+    --scroll-thumb-hover: rgba(0, 102, 204, 0.4);
 
-    /* 菜单 */
-    --menu-bg: rgba(255, 255, 255, 0.95);
-    --menu-hover: rgba(102, 126, 234, 0.1);
-    --menu-text: #333;
+    --menu-bg: rgba(250, 252, 255, 0.84);
+    --menu-hover: rgba(0, 113, 227, 0.08);
+    --menu-text: #1c2430;
 
-    /* 设置界面 */
-    --setting-bg: white;
-    --select-accent: #285fc3;
+    --setting-bg: #fbfdff;
+    --group-bg: rgba(226, 239, 255, 0.56);
+    --group-border: rgba(0, 102, 204, 0.09);
+    --select-accent: #0066cc;
+    --code-border: rgba(14, 45, 92, 0.1);
 }
 
-/* 夏日海岸 */
+/* 夏日海岸（柔光暖沙金） */
 html.theme2 {
-    --bg-gradient: linear-gradient(135deg, #f5af19 0%, #f12711 50%, #ff6b6b 100%);
+    --bg-gradient:
+        radial-gradient(at 18% 12%, #fff6e8 0%, transparent 55%),
+        radial-gradient(at 86% 24%, #ffe4c4 0%, transparent 52%),
+        radial-gradient(at 52% 90%, #f9d5bc 0%, transparent 58%),
+        linear-gradient(145deg, #fff8ef 0%, #fde8cf 52%, #f8d5bd 100%);
 
-    --chat-bg: rgba(255, 252, 245, 0.9);
-    --chat-border: rgba(255, 200, 100, 0.3);
-    --chat-shadow: 0 8px 32px rgba(241, 39, 17, 0.15);
+    --chat-bg: rgba(255, 252, 248, 0.78);
+    --chat-border: rgba(255, 255, 255, 0.7);
+    --chat-shadow:
+        0 4px 18px rgba(128, 66, 24, 0.06),
+        0 18px 44px rgba(128, 66, 24, 0.1);
+    --shade-rgb: 110 58 22;
 
-    --user-bubble: #f5af19;
-    --user-text: #402509;
-    --bot-bubble: rgba(255, 250, 240, 0.95);
-    --bot-text: #5a4a3a;
+    --user-bubble: #c65d10;
+    --user-text: #ffffff;
+    --bot-bubble: rgba(255, 252, 247, 0.92);
+    --bot-text: #3b2a1d;
 
-    --input-bg: rgba(255, 252, 245, 0.95);
-    --input-border: rgba(245, 175, 25, 0.3);
-    --input-focus: rgba(245, 175, 25, 0.5);
+    --input-bg: rgba(255, 252, 248, 0.88);
+    --input-border: rgba(176, 86, 18, 0.2);
+    --input-focus: rgba(176, 86, 18, 0.45);
+    --control-line: rgba(110, 58, 22, 0.15);
 
-    --scroll-thumb: rgba(245, 175, 25, 0.3);
-    --scroll-thumb-hover: rgba(245, 175, 25, 0.5);
+    --scroll-thumb: rgba(176, 86, 18, 0.24);
+    --scroll-thumb-hover: rgba(176, 86, 18, 0.42);
 
-    --menu-bg: rgba(255, 252, 245, 0.98);
-    --menu-hover: rgba(245, 175, 25, 0.15);
+    --menu-bg: rgba(255, 252, 248, 0.85);
+    --menu-hover: rgba(198, 93, 16, 0.085);
+    --menu-text: #3b2a1d;
 
-    /* 设置界面 */
-    --setting-bg: white;
-    --select-accent: #8f4d08;
+    --setting-bg: #fffdfb;
+    --group-bg: rgba(246, 232, 214, 0.52);
+    --group-border: rgba(158, 71, 6, 0.09);
+    --select-accent: #9e4706;
+    --code-bg: #faf6f1;
+    --code-header-bg: #f3ece3;
+    --code-border: rgba(110, 58, 22, 0.1);
 }
 
-/* 樱雨绵绵 */
+/* 樱雨绵绵（柔雾樱粉） */
 html.theme3 {
-    --bg-gradient: linear-gradient(135deg, #ffecd2 0%, #f1a189 50%, #f55257 100%);
+    --bg-gradient:
+        radial-gradient(at 15% 15%, #fff1f5 0%, transparent 55%),
+        radial-gradient(at 85% 20%, #ffdde7 0%, transparent 52%),
+        radial-gradient(at 52% 88%, #f8cfdc 0%, transparent 58%),
+        linear-gradient(145deg, #fff6f8 0%, #fce3eb 52%, #f7d0da 100%);
 
-    --chat-bg: rgba(255, 255, 255, 0.88);
-    --chat-border: rgba(255, 182, 193, 0.4);
-    --chat-shadow: 0 8px 32px rgba(255, 154, 158, 0.2);
+    --chat-bg: rgba(255, 252, 253, 0.78);
+    --chat-border: rgba(255, 255, 255, 0.7);
+    --chat-shadow:
+        0 4px 18px rgba(116, 40, 68, 0.06),
+        0 18px 44px rgba(116, 40, 68, 0.1);
+    --shade-rgb: 108 38 64;
 
-    --user-bubble: #ff9a9e;
-    --user-text: #5a3e4b;
-    --bot-bubble: rgba(255, 255, 255, 0.95);
-    --bot-text: #5a3e4b;
+    --user-bubble: #c6486c;
+    --user-text: #ffffff;
+    --bot-bubble: rgba(255, 253, 254, 0.92);
+    --bot-text: #3e2530;
 
-    --input-bg: rgba(255, 255, 255, 0.92);
-    --input-border: rgba(255, 154, 158, 0.3);
-    --input-focus: rgba(255, 154, 158, 0.5);
+    --input-bg: rgba(255, 252, 253, 0.88);
+    --input-border: rgba(168, 52, 89, 0.2);
+    --input-focus: rgba(168, 52, 89, 0.45);
+    --control-line: rgba(108, 38, 64, 0.14);
 
-    --scroll-thumb: rgba(255, 154, 158, 0.3);
-    --scroll-thumb-hover: rgba(255, 154, 158, 0.5);
+    --scroll-thumb: rgba(168, 52, 89, 0.22);
+    --scroll-thumb-hover: rgba(168, 52, 89, 0.4);
 
-    --menu-bg: rgba(255, 255, 255, 0.98);
-    --menu-hover: rgba(255, 154, 158, 0.15);
+    --menu-bg: rgba(255, 251, 253, 0.85);
+    --menu-hover: rgba(168, 52, 89, 0.08);
+    --menu-text: #3e2530;
 
-    /* 设置界面 */
-    --setting-bg: white;
-    --select-accent: #963d5d;
+    --setting-bg: #fffcfd;
+    --group-bg: rgba(249, 230, 237, 0.52);
+    --group-border: rgba(168, 52, 89, 0.09);
+    --select-accent: #a83459;
+    --code-bg: #faf5f7;
+    --code-header-bg: #f3eaee;
+    --code-border: rgba(108, 38, 64, 0.1);
 }

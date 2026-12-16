@@ -1,46 +1,63 @@
+/* ========== 工具管理中心（iOS / macOS 开关列表） ========== */
 #tool-form { display: flex; flex-direction: column; min-height: 0; }
-.tools-body { padding: 4px var(--dialog-padding) 12px; overflow-y: auto; overscroll-behavior: contain; }
-.tools-summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.tools-body { padding: 8px var(--dialog-padding) 16px; overflow-y: auto; overscroll-behavior: contain; }
+.tools-summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 6px; }
 p.tools-status, .tools-summary { color: var(--code-muted); font-size: 13px; line-height: 1.6; }
 .tools-status { margin-top: 16px; }
-.tools-summary { border-bottom: 1px solid var(--code-border); font-variant-numeric: tabular-nums; }
+.tools-summary { border-bottom: 1px solid var(--code-border); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
 .tools-item:enabled:hover { background: var(--menu-hover); }
 .tools-item {
     border: none;
-    border-radius: 8px;
+    border-radius: 12px;
     background: transparent;
     color: inherit;
     font: inherit;
     cursor: pointer;
     display: grid;
-    grid-template-columns: 22px 1fr 38px;
+    grid-template-columns: 22px 1fr 42px;
     align-items: center;
     gap: 14px;
     width: calc(100% + 16px);
-    margin: 0 -8px;
-    padding: 12px 8px;
+    margin: 2px -8px;
+    padding: 11px 10px;
     text-align: left;
     overflow-wrap: anywhere;
+    transition: background 0.15s var(--ease-apple);
 }
-.tools-item svg { color: var(--code-muted); }
+.tools-item svg { color: var(--code-muted); transition: color 0.15s var(--ease-apple); }
 .tools-item[aria-checked="true"] svg { color: var(--select-accent); }
 .tools-item strong { font-weight: 600; }
-.tools-item small { display: block; margin-top: 3px; color: var(--code-muted); font-size: 13px; line-height: 1.5; }
-.tools-switch { display: block; width: 38px; height: 22px; border-radius: 20px; padding: 3px; background: var(--code-muted); }
+.tools-item small { display: block; margin-top: 2px; color: var(--code-muted); font-size: 12.5px; line-height: 1.5; }
+.tools-switch {
+    display: block;
+    width: 42px;
+    height: 24px;
+    border-radius: 999px;
+    padding: 2px;
+    background: color-mix(in srgb, var(--code-muted) 42%, transparent);
+    transition: background 0.2s var(--ease-apple);
+}
 .tools-switch::before {
     content: '';
     display: block;
-    width: 16px;
-    height: 16px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
-    background: var(--setting-bg);
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 1px 1px rgba(0, 0, 0, 0.1);
 }
-html.theme0 [aria-checked="false"] .tools-switch { background: #909090; }
-[aria-checked="true"] .tools-switch { background: var(--select-accent); }
-[aria-checked="true"] .tools-switch::before { transform: translateX(16px); }
+html.theme0 [aria-checked="false"] .tools-switch { background: rgba(120, 120, 128, 0.28); }
+[aria-checked="true"] .tools-switch { background: var(--action-bg); }
+[aria-checked="true"] .tools-switch::before { transform: translateX(18px); }
+/* iOS 水滴弹性按压触感 */
+.tools-item:enabled:active .tools-switch::before { width: 24px; }
+.tools-item[aria-checked="true"]:enabled:active .tools-switch::before { transform: translateX(14px); }
 .tools-error { margin: 10px var(--dialog-padding); max-height: 30dvh; overflow: auto; }
 @media (prefers-reduced-motion: no-preference) {
-    .tools-switch::before { transition: transform .15s ease; }
+    .tools-switch::before { transition: transform .26s var(--ease-overshoot), width .16s var(--ease-apple); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .tools-item, .tools-item svg, .tools-switch { transition: none; }
 }
 @media (max-width: 480px) {
     .tools-item { gap: 10px; }

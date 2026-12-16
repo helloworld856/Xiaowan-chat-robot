@@ -53,6 +53,7 @@ test('theme colours and background effects can be changed independently', async 
     await session.load();
     await session.open();
     await tick();
+    assert.equal(element('theme-select').options[0].text, '朗朗白日');
     assert.match(element('preferences-form').text, /背景动效/);
     assert.equal(element('scene-select').value, 'stars');
     select('scene-select', 'rain');
@@ -260,7 +261,7 @@ test('the model editor masks API keys, clears autofill, and preserves provider a
         base_url: undefined, key: undefined, testOnly: true, personal: false
     });
     assert.equal(element('display-model-status').text, '未就绪');
-    assert.equal(alerts.at(-1), '验证通过');
+    assert.match(element('model-test-feedback').text, /验证通过/);
 
     update({isAdmin: false});
     await act('open-modify-btn');
@@ -366,4 +367,94 @@ test('clearing history requires confirmation and emits completion after the serv
     await operation;
     assert.deepEqual(events, ['confirm', true, 'delete', 'cleared', false]);
     assert.match(alerts.at(-1), /聊天记录已清空/);
+});
+
+test('same-window push navigation, segmented providers, latency banner, address reset, inline prices, and generation parameters work together', async () => {
+    const calls = [];
+    const richCatalog = structuredClone(catalog);
+    richCatalog.providers.tongyi.prices = {
+        'server-selected-model': {input_price: 2, output_price: 8},
+        'saved-model': {input_price: 0, output_price: 0},
+    };
+    const {element, act, input, select, session} = mount({
+        settingsAPI: async () => ({
+            preferences: defaults,
+            model: {model_merchant: 'tongyi', model_name: 'server-selected-model', base_url: 'https://saved-address.example/v1'},
+            model_ready: true,
+            model_options: structuredClone(richCatalog),
+        }),
+        modelAPI: async (model, testOnly, key, personal) => {
+            calls.push({...model, testOnly, key, personal});
+            return {status: true, info: testOnly ? '连接测试通过' : '已切换模型', latency_ms: 218};
+        },
+    });
+    await session.load();
+    await session.open();
+    await tick();
+
+    // 概览页保持清爽四行信息，无冗余标签
+    assert.equal(element('display-merchant').text, '通义千问');
+    assert.equal(element('model-config-form').props.hidden, true);
+
+    // 同窗推页进入模型编辑，ESC 先退回设置概览而不直接关闭整个弹窗
+    await act('open-modify-btn');
+    assert.equal(element('model-config-form').props.hidden, false);
+    assert.equal(element('provider-card-tongyi').props['aria-checked'], true);
+    assert.match(element('model-price-hint').text, /输入 ¥2 \/ 输出 ¥8/);
+    select('modelName', 'saved-model');
+    await tick();
+    assert.equal(element('model-price-hint').text.trim(), '免费');
+
+    await act('setting-container', 'cancel');
+    assert.equal(element('setting-container').open, true);
+    assert.equal(element('model-config-form').props.hidden, true);
+
+    // 再次进入编辑：测试一键恢复默认地址、温度滑杆、最大输出下拉与内联延迟展示
+    await act('open-modify-btn');
+    await act('model-address-reset');
+    assert.equal(element('model-base-url').value, richCatalog.providers.tongyi.default_address);
+
+    input('model-temperature', '0.7');
+    await tick();
+    assert.equal(element('temperature-value').text, '0.7');
+    select('model-max-tokens', '4096');
+    element('model-api-key').value = 'fresh-key';
+    act('model-api-key', 'input', {isTrusted: true, inputType: 'insertText'});
+    await act('test-model-btn');
+    assert.deepEqual(calls.at(-1), {
+        model_merchant: 'tongyi',
+        model_name: 'server-selected-model',
+        base_url: '',
+        temperature: 0.7,
+        max_tokens: 4096,
+        key: 'fresh-key',
+        testOnly: true,
+        personal: false,
+    });
+    assert.match(element('model-test-feedback').text, /连接测试通过.*218 ms/);
+
+    // 切换至无单价数据的 DeepSeek：价格小字完全不渲染；保存后自动返回概览页并持久化参数
+    await act('provider-card-deepseek');
+    assert.equal(element('modelSelect').value, 'deepseek');
+    assert.throws(() => element('model-price-hint'));
+    input('model-temperature', '0.1');
+    select('model-max-tokens', '2048');
+    element('model-api-key').value = 'deepseek-key';
+    act('model-api-key', 'input', {isTrusted: true, inputType: 'insertText'});
+    await act('model-config-form', 'submit');
+
+    assert.equal(element('model-config-form').props.hidden, true);
+    assert.equal(element('display-merchant').text, 'DeepSeek');
+    assert.equal(element('display-model').text, 'new-model');
+    assert.equal(element('display-model-status').text, '可用');
+
+    await act('open-modify-btn');
+    assert.equal(element('temperature-value').text, '0.1');
+    assert.equal(element('model-max-tokens').value, '2048');
+    assert.equal(element('model-api-key').props.placeholder, '********');
+
+    await act('provider-card-tongyi');
+    assert.equal(element('model-api-key').props.placeholder, '********');
+    await act('provider-card-deepseek');
+    assert.equal(element('model-api-key').props.placeholder, '********');
 });

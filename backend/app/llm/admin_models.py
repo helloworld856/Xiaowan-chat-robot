@@ -10,7 +10,7 @@ from dotenv.parser import parse_stream
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter, ValidationError
 
 from app.llm.catalog import BaseURL, ModelCatalog, ModelMerchant, default_model_catalog, migration_model_name
-from app.llm.schemas import ApiKey, ModelSettings
+from app.llm.schemas import AgentMaxTokens, AgentTemperature, ApiKey, DEFAULT_AGENT_TEMPERATURE, ModelSettings
 from app.utils.files import (
     atomic_write_text,
     backup_provider_migration,
@@ -33,6 +33,8 @@ class AdminModelEntry(BaseModel):
     model_config = ConfigDict(extra='forbid', hide_input_in_errors=True)
     base_url: BaseURL = ''
     api_key: ApiKey | None = None
+    temperature: AgentTemperature = DEFAULT_AGENT_TEMPERATURE
+    max_tokens: AgentMaxTokens | None = None
 
 
 _MODELS_FORMAT = TypeAdapter(dict[ModelMerchant, dict[str, AdminModelEntry]])
@@ -100,8 +102,13 @@ class AdminModelStore:
         merchant = values.get(_MERCHANT)
         providers = self._entries(values)
         entry = providers.get(merchant)
-        model = ModelSettings(model_merchant=merchant, model_name=entry.model_name,
-                              base_url=entry.base_url) if entry else None
+        model = ModelSettings(
+            model_merchant=merchant,
+            model_name=entry.model_name,
+            base_url=entry.base_url,
+            temperature=entry.temperature,
+            max_tokens=entry.max_tokens,
+        ) if entry else None
         return AdminModelFile(model=model, api_keys=_provider_keys(values), providers=providers)
 
     @staticmethod
@@ -144,6 +151,7 @@ class AdminModelStore:
                 if model.model_merchant not in settings.providers:
                     settings.providers[model.model_merchant] = AdminProviderEntry(
                         model_name=model.model_name, base_url=model.base_url,
+                        temperature=model.temperature, max_tokens=model.max_tokens,
                         api_key=settings.api_keys.get(model.model_merchant),
                     )
             for merchant, key in settings.api_keys.items():
@@ -175,15 +183,30 @@ class AdminModelStore:
                 if (entry.base_url if entry else '') != selection.base_url:
                     return False
             settings.model = selection
-            settings.providers[merchant] = AdminProviderEntry(model_name=name, base_url=selection.base_url, api_key=key)
+            settings.providers[merchant] = AdminProviderEntry(
+                model_name=name,
+                base_url=selection.base_url,
+                temperature=selection.temperature,
+                max_tokens=selection.max_tokens,
+                api_key=key,
+            )
             self._write(bindings, settings)
             return True
 
     def _write(self, bindings, settings: AdminModelFile) -> None:
         model = settings.model
-        entries = {merchant: {'model_name': entry.model_name, 'base_url': entry.base_url,
-                              'api_key': entry.api_key.get_secret_value() if entry.api_key else None}
-                   for merchant, entry in settings.providers.items()}
+        entries = {}
+        for merchant, entry in settings.providers.items():
+            serialized = {
+                'model_name': entry.model_name,
+                'base_url': entry.base_url,
+                'api_key': entry.api_key.get_secret_value() if entry.api_key else None,
+            }
+            if entry.temperature != DEFAULT_AGENT_TEMPERATURE:
+                serialized['temperature'] = entry.temperature
+            if entry.max_tokens is not None:
+                serialized['max_tokens'] = entry.max_tokens
+            entries[merchant] = serialized
         fields = {
             _MERCHANT: model.model_merchant if model else '',
             _PROVIDERS: json.dumps(entries, ensure_ascii=False, separators=(',', ':')),

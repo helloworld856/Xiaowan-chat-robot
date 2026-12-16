@@ -89,6 +89,8 @@ class SettingsAPITests(unittest.TestCase):
     def test_connection_test_does_not_save_or_switch(self):
         result = self.probe(self.selection)
         self.assertTrue(result.status)
+        self.assertIsInstance(result.latency_ms, int)
+        self.assertGreaterEqual(result.latency_ms, 1)
         self.assertEqual(settings.get_settings(self.request_for(1)).model, self.previous)
         self.assertFalse(self.model_path.exists())
         self.assertEqual(self.current_agents(), self.old_agents)
@@ -388,6 +390,52 @@ class SettingsAPITests(unittest.TestCase):
         self.assertFalse(results[0].status)
         self.assertEqual(self.current_agents(), self.old_agents)
         self.assertFalse(self.model_path.exists())
+
+    def test_generation_parameters_and_price_hints_round_trip_for_admin_and_personal_models(self):
+        from app.llm.personal_models import PersonalModel
+
+        admin_req = self.request_for(1)
+        admin_req.app.state.usage = types.SimpleNamespace(
+            catalog_prices=lambda: {('deepseek', 'deepseek-v4-flash'): (1.5, 6.0)},
+        )
+        configured = model.ModelConfigRequest(
+            **self.config, api_key='admin-param-key', temperature=0.7, max_tokens=4096,
+        )
+        self.assertTrue(model.validate_and_switch_model(configured, admin_req).status)
+        self.assertEqual(self.agent_calls.call_args.kwargs['temperature'], 0.7)
+        self.assertEqual(self.agent_calls.call_args.kwargs['max_tokens'], 4096)
+
+        admin_view = settings.get_settings(admin_req)
+        self.assertEqual(admin_view.model.temperature, 0.7)
+        self.assertEqual(admin_view.model.max_tokens, 4096)
+        ds_opt = admin_view.model_options.providers['deepseek']
+        self.assertEqual(ds_opt.saved_temperature, 0.7)
+        self.assertEqual(ds_opt.saved_max_tokens, 4096)
+        self.assertEqual(ds_opt.prices['deepseek-v4-flash'].input_price, 1.5)
+        self.assertEqual(ds_opt.prices['deepseek-v4-flash'].output_price, 6.0)
+
+        # 同厂商仅切换模型且未重传参数时，保留已保存的温度与最大输出限制
+        self.assertTrue(self.switch(model.ModelConfigRequest(
+            model_merchant='deepseek', model_name='deepseek-v4-pro',
+        )).status)
+        self.assertEqual(self.agent_calls.call_args.kwargs['temperature'], 0.7)
+        self.assertEqual(self.agent_calls.call_args.kwargs['max_tokens'], 4096)
+
+        # 普通用户独立保存与清空 max_tokens
+        member = self.request_for(2)
+        self.assertTrue(model.save_personal_model(PersonalModel(
+            model_merchant='tongyi', model_name='qwen3-max', api_key='member-key',
+            temperature=0.1, max_tokens=2048,
+        ), member).status)
+        self.assertEqual(self.agent_calls.call_args.kwargs['temperature'], 0.1)
+        self.assertEqual(self.agent_calls.call_args.kwargs['max_tokens'], 2048)
+
+        self.assertTrue(model.save_personal_model(PersonalModel(
+            model_merchant='tongyi', model_name='qwen3-max', temperature=0.3, max_tokens=None,
+        ), member).status)
+        member_view = settings.get_settings(member)
+        self.assertEqual(member_view.model.temperature, 0.3)
+        self.assertIsNone(member_view.model.max_tokens)
 
 
 if __name__ == '__main__':

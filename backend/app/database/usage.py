@@ -103,6 +103,15 @@ class UsageStore:
         cursor.execute('SELECT provider, model_name, input_price, output_price FROM model_prices')
         return {(provider, model): (ip, op) for provider, model, ip, op in cursor.fetchall()}
 
+    def catalog_prices(self):
+        with self.connection() as db, db.cursor() as cursor:
+            rates = self._prices(cursor)
+        return {
+            (provider, model): (float(ip), float(op))
+            for (provider, model), (ip, op) in rates.items()
+            if ip is not None and op is not None and self.catalog.allows(provider, model)
+        }
+
     def overview(self):
         with self.connection() as db, db.cursor() as cursor:
             accounts = self._accounts(cursor, today())

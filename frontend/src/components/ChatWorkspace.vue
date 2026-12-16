@@ -500,11 +500,14 @@ defineExpose({loadConversations, clearHistory, reset});
                 :aria-label="sidebarOpen ? '收起会话列表' : '展开会话列表'"
                 :aria-expanded="sidebarOpen" aria-controls="conversation-sidebar"
                 @click="toggleSidebar">
-                <svg class="arrow" viewBox="0 0 512 512" aria-hidden="true">
-                    <path d="M233.4 105.4c12.5-12.5 32.8-12.5 45.3 0l192 192c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L256 173.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l192-192z"></path>
+                <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"
+                    stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="3.5"/>
+                    <path class="sidebar-divider" d="M9.5 4v16"/>
+                    <path class="sidebar-lines" d="M5.75 8.5h1.5M5.75 11.5h1.5"/>
                 </svg>
             </button>
-            <div v-if="sidebarOpen" class="sidebar-backdrop" aria-hidden="true" @click="closeMobileDrawer"></div>
+            <div class="sidebar-backdrop" aria-hidden="true" @click="closeMobileDrawer"></div>
             <aside id="conversation-sidebar" class="sidebar" aria-label="会话列表" :inert="!sidebarOpen">
                 <div class="conv-sidebar-layout">
                     <div class="conv-sidebar-top">
@@ -531,10 +534,20 @@ defineExpose({loadConversations, clearHistory, reset});
                                     @keydown="onRenameKeydown($event, conv.id)">
                                 <button :id="`conv-rename-save-${conv.id}`" type="button" class="conv-icon-btn"
                                     :disabled="renamingBusy" title="保存" aria-label="保存会话标题"
-                                    @click.stop="submitRename(conv.id)">✓</button>
+                                    @click.stop="submitRename(conv.id)">
+                                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"
+                                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="m4.5 10.5 3.5 3.5 7.5-8"/>
+                                    </svg>
+                                </button>
                                 <button :id="`conv-rename-cancel-${conv.id}`" type="button" class="conv-icon-btn"
                                     :disabled="renamingBusy" title="取消" aria-label="取消重命名"
-                                    @click.stop="cancelRename">×</button>
+                                    @click.stop="cancelRename">
+                                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"
+                                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="m5.5 5.5 9 9M14.5 5.5l-9 9"/>
+                                    </svg>
+                                </button>
                             </div>
                             <template v-else>
                                 <button :id="`conv-select-${conv.id}`" type="button" class="conv-select-btn"
@@ -547,11 +560,21 @@ defineExpose({loadConversations, clearHistory, reset});
                                 <div class="conv-actions">
                                     <button :id="`conv-rename-btn-${conv.id}`" type="button" class="conv-action-btn"
                                         :disabled="locked" title="重命名" aria-label="重命名会话"
-                                        @click.stop="beginRename(conv)">重命名</button>
+                                        @click.stop="beginRename(conv)">
+                                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65"
+                                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M13.8 3.6a1.8 1.8 0 0 1 2.6 2.6L7.2 15.4l-3.6.9.9-3.6Z"/>
+                                        </svg>
+                                    </button>
                                     <button :id="`conv-delete-btn-${conv.id}`" type="button"
                                         class="conv-action-btn conv-action-danger"
                                         :disabled="locked" title="删除" aria-label="删除会话"
-                                        @click.stop="handleDeleteConversation(conv.id)">删除</button>
+                                        @click.stop="handleDeleteConversation(conv.id)">
+                                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65"
+                                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M4.5 5.8h11M8 5.8V4.2a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.6m-5.5 0 .6 9.5a1.2 1.2 0 0 0 1.2 1.1h3.4a1.2 1.2 0 0 0 1.2-1.1l.6-9.5"/>
+                                        </svg>
+                                    </button>
                                 </div>
                             </template>
                         </div>
@@ -655,7 +678,10 @@ defineExpose({loadConversations, clearHistory, reset});
                 <div ref="composerDock" class="chat-dock" @pointerdown="activeBubble = ''">
                     <button id="comeToBottom" type="button" title="回到底部" aria-label="回到底部"
                         :class="{visible: showBottomButton}" @click="scrollToBottom">
-                        <img src="/ico/arrow.png" alt="">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12 5v13m0 0-5.5-5.5M12 18l5.5-5.5"/>
+                        </svg>
                     </button>
                     <slot name="music" />
                     <ChatComposer :key="composerRevision" ref="composer" v-model="draft" :shortcut="shortcut"

@@ -92,11 +92,19 @@ function onSeekInput(event: Event) {
                 </div>
                 <button :id="`${cardUid}-add-0`" type="button" class="music-add" title="加入歌单"
                     :aria-label="`将 ${singleTrack.title} 加入歌单`"
-                    @click.stop="player.playlistRequest.value = singleTrack">＋</button>
+                    @click.stop="player.playlistRequest.value = singleTrack">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"
+                        stroke-linecap="round" aria-hidden="true">
+                        <path d="M10 4.5v11M4.5 10h11"/>
+                    </svg>
+                </button>
                 <button type="button" class="music-play-circle"
                     :aria-label="isPlayingTrack(singleTrack) ? `暂停 ${singleTrack.title}` : `播放 ${singleTrack.title}`"
                     @click="handlePlayOrToggle(singleTrack)">
-                    {{ isPlayingTrack(singleTrack) ? '❚❚' : '▶' }}
+                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path v-if="isPlayingTrack(singleTrack)" d="M5.5 4.5h3v11h-3zm6 0h3v11h-3z"/>
+                        <path v-else d="M6.5 4.2v11.6L16 10z"/>
+                    </svg>
                 </button>
             </div>
             <div v-if="isCurrentTrack(singleTrack)" class="music-progress-bar">
@@ -134,11 +142,19 @@ function onSeekInput(event: Event) {
                     </div>
                     <button :id="`${cardUid}-add-${index}`" type="button" class="music-add" title="加入歌单"
                         :aria-label="`将 ${track.title} 加入歌单`"
-                        @click.stop="player.playlistRequest.value = track">＋</button>
+                        @click.stop="player.playlistRequest.value = track">
+                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"
+                            stroke-linecap="round" aria-hidden="true">
+                            <path d="M10 4.5v11M4.5 10h11"/>
+                        </svg>
+                    </button>
                     <button type="button" class="music-row-play"
                         :aria-label="isPlayingTrack(track) ? `暂停 ${track.title}` : `播放 ${track.title}`"
                         @click.stop="handlePlayOrToggle(track)">
-                        {{ isPlayingTrack(track) ? '❚❚' : '▶' }}
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                            <path v-if="isPlayingTrack(track)" d="M5.5 4.5h3v11h-3zm6 0h3v11h-3z"/>
+                            <path v-else d="M6.5 4.2v11.6L16 10z"/>
+                        </svg>
                     </button>
                 </div>
             </div>
@@ -151,8 +167,12 @@ function onSeekInput(event: Event) {
                     <span class="music-time">{{ formatDurationSeconds(player.duration.value) }}</span>
                 </div>
                 <div class="music-mini-transport">
-                    <button type="button" class="music-mini-btn" aria-label="上一首" @click="player.prev()">⏮</button>
-                    <button type="button" class="music-mini-btn" aria-label="下一首" @click="player.next()">⏭</button>
+                    <button type="button" class="music-mini-btn" aria-label="上一首" @click="player.prev()">
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M4.5 4.5h1.8v11H4.5zm11 0v11L7.5 10z"/></svg>
+                    </button>
+                    <button type="button" class="music-mini-btn" aria-label="下一首" @click="player.next()">
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M13.7 4.5h1.8v11h-1.8zM4.5 4.5v11L12.5 10z"/></svg>
+                    </button>
                 </div>
             </div>
             <p v-if="payload.total && payload.total > payload.tracks.length" class="music-list-hint">

@@ -13,7 +13,7 @@ class ModelConfigRequest(ModelSettings):
 
     def selection(self) -> ModelSettings:
         return ModelSettings.model_validate(self.model_dump(
-            include={'model_merchant', 'model_name', 'base_url'}, exclude_unset=True,
+            include={'model_merchant', 'model_name', 'base_url', 'temperature', 'max_tokens'}, exclude_unset=True,
         ))
 
 

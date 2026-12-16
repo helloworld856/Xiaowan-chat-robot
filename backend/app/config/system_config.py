@@ -90,7 +90,7 @@ class DefaultsConfig(_ConfigSection):
     send_shortcut: Literal['enter', 'ctrl_enter'] = Field(default='enter', description='新账号发送快捷键。可选 enter 或 ctrl_enter。')
     theme: Literal['theme0', 'theme1', 'theme2', 'theme3', 'theme4'] = Field(
         default='theme0',
-        description='新账号主题。theme0 默认白，theme1 海阔天空，theme2 夏日海岸，theme3 樱雨绵绵，theme4 晚风夜色。',
+        description='新账号主题。theme0 朗朗白日，theme1 海阔天空，theme2 夏日海岸，theme3 樱雨绵绵，theme4 晚风夜色。',
     )
     avatar_id: AvatarId = Field(default='cat', description='新账号头像。可选 cat、fox、rabbit、bear、penguin、frog。')
 

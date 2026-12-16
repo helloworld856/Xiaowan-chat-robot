@@ -1,4 +1,4 @@
-/* ========== 主样式文件 ========== */
+/* ========== 主样式与悬浮输入舱 ========== */
 
 /* --- 基础重置 --- */
 * {
@@ -25,116 +25,117 @@
     outline-offset: 2px;
 }
 
-/* 当页面未加载完成时，覆盖整个界面的加载动画----------*/
-#loading{
+/* 当页面未加载完成时，覆盖整个界面的加载动画（关闭时柔和雾化消散） */
+#loading {
     display: flex;
     position: fixed;
-    -webkit-backdrop-filter: blur(20px);
-    backdrop-filter: blur(20px);
-    background-color: rgba(255, 255, 255, 0.403);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    background-color: rgba(255, 255, 255, 0.45);
     width: 100%;
     height: 100%;
-    inset:0;
+    inset: 0;
     justify-content: center;
     align-items: center;
     z-index: 2000;
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.34s var(--ease-apple), visibility 0s linear 0s;
 }
-#loading.close{
-    display: none;
+
+#loading.close {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity 0.34s var(--ease-apple), visibility 0s linear 0.34s;
 }
 
 #loading .typing-indicator {
-  width: 60px;
-  height: 30px;
-  position: relative;
-  z-index: 4;
+    width: 60px;
+    height: 30px;
+    position: relative;
+    z-index: 4;
 }
 
 #loading .typing-circle {
-  width: 8px;
-  height: 8px;
-  position: absolute;
-  border-radius: 50%;
-  background-color: #666666ea;
-  left: 15%;
-  transform-origin: 50%;
-  animation: typing-circle7124 0.5s alternate infinite ease;
+    width: 8px;
+    height: 8px;
+    position: absolute;
+    border-radius: 50%;
+    background-color: rgba(60, 60, 67, 0.72);
+    left: 15%;
+    transform-origin: 50%;
+    animation: typing-circle7124 0.5s alternate infinite ease;
 }
 
 @keyframes typing-circle7124 {
-  0% {
-    top: 20px;
-    height: 5px;
-    border-radius: 50px 50px 25px 25px;
-    transform: scaleX(1.7);
-  }
-
-  40% {
-    height: 8px;
-    border-radius: 50%;
-    transform: scaleX(1);
-  }
-
-  100% {
-    top: 0%;
-  }
+    0% {
+        top: 20px;
+        height: 5px;
+        border-radius: 50px 50px 25px 25px;
+        transform: scaleX(1.7);
+    }
+    40% {
+        height: 8px;
+        border-radius: 50%;
+        transform: scaleX(1);
+    }
+    100% {
+        top: 0%;
+    }
 }
 
 #loading .typing-circle:nth-child(2) {
-  left: 45%;
-  animation-delay: 0.2s;
+    left: 45%;
+    animation-delay: 0.2s;
 }
 
 #loading .typing-circle:nth-child(3) {
-  left: auto;
-  right: 15%;
-  animation-delay: 0.3s;
+    left: auto;
+    right: 15%;
+    animation-delay: 0.3s;
 }
 
 #loading .typing-shadow {
-  width: 5px;
-  height: 4px;
-  border-radius: 50%;
-  background-color: rgba(0, 0, 0, 0.2);
-  position: absolute;
-  top: 30px;
-  transform-origin: 50%;
-  z-index: 3;
-  left: 15%;
-  filter: blur(1px);
-  animation: typing-shadow046 0.5s alternate infinite ease;
+    width: 5px;
+    height: 4px;
+    border-radius: 50%;
+    background-color: rgba(0, 0, 0, 0.18);
+    position: absolute;
+    top: 30px;
+    transform-origin: 50%;
+    z-index: 3;
+    left: 15%;
+    filter: blur(1px);
+    animation: typing-shadow046 0.5s alternate infinite ease;
 }
 
 @keyframes typing-shadow046 {
-  0% {
-    transform: scaleX(1.5);
-  }
-
-  40% {
-    transform: scaleX(1);
-    opacity: 0.7;
-  }
-
-  100% {
-    transform: scaleX(0.2);
-    opacity: 0.4;
-  }
+    0% {
+        transform: scaleX(1.5);
+    }
+    40% {
+        transform: scaleX(1);
+        opacity: 0.7;
+    }
+    100% {
+        transform: scaleX(0.2);
+        opacity: 0.4;
+    }
 }
 
 #loading .typing-shadow:nth-child(4) {
-  left: 45%;
-  animation-delay: 0.2s;
+    left: 45%;
+    animation-delay: 0.2s;
 }
 
 #loading .typing-shadow:nth-child(5) {
-  left: auto;
-  right: 15%;
-  animation-delay: 0.3s;
+    left: auto;
+    right: 15%;
+    animation-delay: 0.3s;
 }
 
-/* ----------------------------------------------- */
-
-/* --- 页面背景 --- */
+/* --- 页面背景与 Apple 系统字体排版 --- */
 html, body {
     height: 100%;
     overflow: hidden;
@@ -143,11 +144,14 @@ html, body {
 html {
     background: var(--bg-gradient);
     background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
 }
 
 body {
     display: flex;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", "Microsoft YaHei", sans-serif;
     line-height: 1.6;
 }
 
@@ -186,7 +190,7 @@ body {
     max-width: 940px;
     height: 100%;
     margin: 0 auto;
-    padding: 1.25rem 3.85rem 1.25rem 3.5rem;
+    padding: 1.25rem 3.75rem;
 }
 
 /* 窄屏时，侧栏采用抽屉模式，不挤压聊天内容。 */
@@ -204,33 +208,39 @@ body {
     }
 }
 
-/* --- 聊天容器 --- */
+/* --- 聊天主玻璃容器 --- */
 #chat-container {
-    --dock-inset: clamp(0.5rem, 2vw, 1rem);
+    --dock-inset: clamp(0.65rem, 2vw, 1.15rem);
     --dock-bottom: max(var(--dock-inset), env(safe-area-inset-bottom));
     flex: 1;
     min-height: 0;
     position: relative;
     background: var(--chat-bg);
     border: 1px solid var(--chat-border);
-    border-radius: 15px;
-    box-shadow: var(--chat-shadow);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    border-radius: 22px;
+    box-shadow: var(--chat-shadow), var(--surface-highlight);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
     overflow: hidden;
-
+    animation: stageReveal 0.42s var(--ease-apple);
 }
 
-/* 消息历史在容器内滚动，顶部和输入区保持可用。 */
+@keyframes stageReveal {
+    from { opacity: 0; transform: translateY(8px) scale(0.992); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* 消息历史在容器内滚动，底部接近悬浮输入舱时柔和羽化消融。 */
 #chatBox {
-    --composer-clearance: calc(var(--composer-height, 2.5rem) + var(--dock-bottom) + 0.5rem);
+    --composer-clearance: calc(var(--composer-height, 2.75rem) + var(--dock-bottom) + 0.85rem);
     height: 100%;
-    padding: 1.2rem;
-    padding-bottom: var(--composer-clearance);
+    padding: 1.35rem 1.35rem var(--composer-clearance);
     scroll-padding-bottom: var(--composer-clearance);
     overflow-y: auto;
     overscroll-behavior-y: contain;
     scroll-behavior: smooth;
+    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 2.3rem), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 2.3rem), transparent 100%);
 }
 
 /* 滚动条美化 */
@@ -246,47 +256,79 @@ body {
 #chatBox::-webkit-scrollbar-thumb {
     background: var(--scroll-thumb);
     border-radius: 3px;
-    transition: background 0.2s;
+    transition: background 0.2s var(--ease-apple);
 }
 
 #chatBox::-webkit-scrollbar-thumb:hover {
     background: var(--scroll-thumb-hover);
 }
 
-/* 回到底部按钮 */
+/* 回到底部浮钮：双向弹簧浮现与缩回 */
 #comeToBottom {
-    display: none;
+    display: grid;
+    place-items: center;
     position: absolute;
-    bottom: calc(100% + 0.5rem);
-    right: 0;
-    width: 2.5rem;
-    height: 2.5rem;
-    background: var(--chat-bg);
+    bottom: calc(100% + 0.65rem);
+    right: 0.1rem;
+    width: 2.35rem;
+    height: 2.35rem;
+    background: var(--menu-bg);
+    color: var(--menu-text);
     border: 1px solid var(--chat-border);
     border-radius: 50%;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+    box-shadow: var(--popover-shadow), var(--surface-highlight);
+    backdrop-filter: var(--glass-blur-subtle);
+    -webkit-backdrop-filter: var(--glass-blur-subtle);
     cursor: pointer;
-    transition: transform 0.2s, box-shadow 0.2s;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(10px) scale(0.84);
+    transition:
+        opacity 0.18s ease-in,
+        transform 0.2s ease-in,
+        background 0.16s var(--ease-apple),
+        visibility 0s linear 0.2s;
 }
 
 #comeToBottom.visible {
-    display: block;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0) scale(1);
+    transition:
+        opacity 0.22s var(--ease-apple),
+        transform 0.28s var(--ease-overshoot),
+        background 0.16s var(--ease-apple),
+        visibility 0s linear 0s;
 }
 
-#comeToBottom:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+#comeToBottom.visible:hover {
+    background: var(--setting-bg);
+    transform: translateY(-2px) scale(1.06);
 }
 
-#comeToBottom img {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    padding: 0.5rem;
-    opacity: 0.6;
+#comeToBottom.visible:hover svg {
+    animation: arrowNudge 0.55s var(--ease-apple);
 }
 
-/* --- 输入区域 --- */
+#comeToBottom.visible:active {
+    transform: scale(0.92);
+}
+
+#comeToBottom svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    opacity: 0.85;
+}
+
+@keyframes arrowNudge {
+    0%, 100% { transform: translateY(0); }
+    40% { transform: translateY(2.5px); }
+    75% { transform: translateY(-1px); }
+}
+
+/* --- 悬浮输入舱（Floating Dock） --- */
 .chat-dock {
     position: absolute;
     inset-inline: var(--dock-inset);
@@ -299,16 +341,22 @@ body {
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    margin-bottom: 0.4rem;
-    padding: 4px 6px 4px 12px;
+    margin-bottom: 0.45rem;
+    padding: 4px 6px 4px 14px;
     border: 1px solid var(--chat-border);
-    border-radius: 0.75rem;
+    border-radius: 14px;
     background: var(--input-bg);
     color: var(--menu-text);
     font-size: 0.8125rem;
-    box-shadow: 0 2px 10px rgb(var(--shade-rgb, 33 51 75) / 9%);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 3px 14px rgb(var(--shade-rgb, 15 23 42) / 8%), var(--surface-highlight);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    animation: quoteSlideIn 0.26s var(--ease-overshoot);
+}
+
+@keyframes quoteSlideIn {
+    from { opacity: 0; transform: translateY(8px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .chat-quote-text {
@@ -326,28 +374,34 @@ body {
 
 #chat-quote-clear {
     flex: none;
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border: 0;
     border-radius: 50%;
     background: transparent;
     color: inherit;
-    font-size: 1.25rem;
+    font-size: 1.2rem;
     line-height: 1;
     cursor: pointer;
-    opacity: 0.7;
+    opacity: 0.68;
+    transition: background 0.16s var(--ease-apple), opacity 0.16s var(--ease-apple), transform 0.24s var(--ease-overshoot);
 }
 
 #chat-quote-clear:hover {
     background: var(--menu-hover);
     opacity: 1;
+    transform: rotate(90deg);
+}
+
+#chat-quote-clear:active {
+    transform: rotate(90deg) scale(0.9);
 }
 
 #inputArea {
-    --composer-radius: 1rem;
+    --composer-radius: 22px;
     display: flex;
     align-items: flex-end;
-    gap: 0.625rem;
+    gap: 0.55rem;
 }
 
 #chat-composer {
@@ -358,16 +412,30 @@ body {
     border: 1px solid var(--input-border);
     border-radius: var(--composer-radius);
     background: var(--input-bg);
-    box-shadow: 0 3px 14px rgb(var(--shade-rgb, 33 51 75) / 12%);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 3px 16px rgb(var(--shade-rgb, 15 23 42) / 9%), var(--surface-highlight);
+    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur);
+    transition:
+        border-color 0.22s var(--ease-apple),
+        box-shadow 0.24s var(--ease-apple),
+        border-radius 0.26s var(--ease-apple),
+        transform 0.22s var(--ease-apple);
+}
+
+#chat-composer.is-expanded {
+    border-radius: 18px;
+}
+
+#chat-composer:focus-within {
+    border-color: var(--input-focus);
+    box-shadow: var(--focus-ring), 0 8px 24px rgb(var(--shade-rgb, 15 23 42) / 12%), var(--surface-highlight);
 }
 
 #userInput {
     width: 100%;
-    height: 2.375rem;
+    height: 2.5rem;
     min-width: 0;
-    padding: 0.4375rem 0.75rem;
+    padding: 0.5rem 0.95rem;
     border: none;
     border-radius: inherit;
     background: transparent;
@@ -375,6 +443,7 @@ body {
     font: inherit;
     line-height: 1.5;
     resize: none;
+    transition: height 0.28s var(--ease-apple);
 }
 
 #chat-composer:not(.is-expanded) #userInput { scrollbar-width: none; }
@@ -385,94 +454,135 @@ body {
 }
 
 #userInput::placeholder {
-    color: #878787;
+    color: var(--code-muted);
+    opacity: 0.78;
 }
-
-html.theme0 #userInput::placeholder { color: var(--code-muted); }
 
 #chat-input-toggle:not([hidden]) {
     display: grid;
     place-items: center;
     flex: none;
-    width: 2.5rem;
-    height: 2.375rem;
+    width: 2.35rem;
+    height: 2.35rem;
+    margin: 0.075rem 0.2rem 0 0;
     border: 0;
-    border-radius: 0.75rem;
+    border-radius: 50%;
     background: transparent;
     color: var(--menu-text);
     cursor: pointer;
+    transition: background 0.16s var(--ease-apple), transform 0.2s var(--ease-overshoot);
 }
 
 #chat-input-toggle::before {
     content: '';
-    width: 0.5rem;
-    height: 0.5rem;
-    border-right: 2px solid currentColor;
-    border-bottom: 2px solid currentColor;
+    width: 0.45rem;
+    height: 0.45rem;
+    border-right: 1.75px solid currentColor;
+    border-bottom: 1.75px solid currentColor;
     transform: translateY(2px) rotate(225deg);
+    transition: transform 0.26s var(--ease-overshoot);
 }
 
 #chat-input-toggle[aria-expanded='true']::before {
     transform: translateY(-2px) rotate(45deg);
 }
 
-#chat-input-toggle:hover { background: var(--menu-hover); }
+#chat-input-toggle:hover {
+    background: var(--menu-hover);
+    transform: scale(1.06);
+}
+#chat-input-toggle:active {
+    transform: scale(0.92);
+}
 #chat-input-toggle:focus-visible {
     outline: 2px solid var(--select-accent);
     outline-offset: -2px;
 }
 
-/* 发送按钮 */
+/* 发送 / 停止按钮 */
 .sendbtn {
     flex: none;
     min-height: 2.5rem;
-    padding: 0.45rem 1rem;
+    padding: 0.45rem 1.15rem;
     border: none;
     border-radius: var(--composer-radius);
     background: var(--action-bg);
     color: #fff;
-    font-size: 0.95rem;
+    font-family: inherit;
+    font-size: 0.9375rem;
     font-weight: 500;
+    letter-spacing: -0.01em;
     cursor: pointer;
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
+    box-shadow: 0 2px 8px rgb(var(--shade-rgb, 15 23 42) / 14%);
+    transition:
+        transform 0.22s var(--ease-overshoot),
+        background 0.18s var(--ease-apple),
+        box-shadow 0.2s var(--ease-apple),
+        opacity 0.18s var(--ease-apple);
 }
 
 .sendbtn.is-stop {
     --action-bg: var(--destructive-bg);
     --action-hover: var(--destructive-hover);
+    animation: stopPulse 2s ease-in-out infinite;
+}
+
+@keyframes stopPulse {
+    0%, 100% { box-shadow: 0 2px 10px color-mix(in srgb, var(--destructive-bg) 26%, transparent); }
+    50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--destructive-bg) 16%, transparent), 0 4px 14px color-mix(in srgb, var(--destructive-bg) 32%, transparent); }
 }
 
 .sendbtn:hover:not(:disabled) {
     background: var(--action-hover);
-    transform: translateY(-2px);
-    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+    transform: translateY(-1.5px) scale(1.02);
+    box-shadow: 0 6px 16px rgb(var(--shade-rgb, 15 23 42) / 20%);
 }
 
 .sendbtn:active:not(:disabled) {
-    transform: translateY(1px) scale(0.98);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+    transform: scale(0.95);
+    box-shadow: 0 1px 4px rgb(var(--shade-rgb, 15 23 42) / 14%);
 }
 
 .sendbtn:disabled {
-    opacity: 0.6;
+    opacity: 0.52;
     cursor: not-allowed;
+    box-shadow: none;
 }
 
 @media (max-width: 600px), (pointer: coarse) {
     #chatBox { padding-inline: 12px; }
     #userInput { height: 42px; padding-block: 9px; }
-    #chat-input-toggle:not([hidden]) { height: 42px; }
+    #chat-input-toggle:not([hidden]) { height: 40px; width: 40px; margin-top: 1px; }
     .sendbtn { min-height: 44px; }
     #chat-quote-clear { width: 40px; height: 40px; }
 }
+
 @media (prefers-reduced-motion: reduce) {
     #chatBox { scroll-behavior: auto; }
-    .sendbtn {
-        transition: none;
+    #loading,
+    #loading.close,
+    #chat-container,
+    #comeToBottom,
+    #comeToBottom.visible,
+    #comeToBottom.visible:hover svg,
+    #chat-quote-bar,
+    #chat-quote-clear,
+    #chat-composer,
+    #userInput,
+    #chat-input-toggle,
+    #chat-input-toggle::before,
+    .sendbtn,
+    .sendbtn.is-stop {
+        transition: none !important;
+        animation: none !important;
     }
 
     .sendbtn:hover:not(:disabled),
-    .sendbtn:active:not(:disabled) {
+    .sendbtn:active:not(:disabled),
+    #comeToBottom.visible:hover,
+    #comeToBottom.visible:active,
+    #chat-quote-clear:hover,
+    #chat-input-toggle:hover {
         transform: none;
     }
 }
