@@ -1,15 +1,17 @@
 <script setup lang="ts">
+import InlineNotice from './InlineNotice.vue';
+import DialogHeader from './DialogHeader.vue';
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import {openDialog, resetDialog} from '../ts/dialogs.ts';
-import type {ConfirmOptions} from '../ts/dialogs.ts';
+import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import {formatDurationSeconds} from '../ts/music.ts';
 import type {MusicTrack} from '../ts/music.ts';
 import {deletePlaylist, listPlaylists, savePlaylist, searchTracks, tracksPerPage} from '../ts/playlists.ts';
 import type {Playlist} from '../ts/playlists.ts';
 
 const props = defineProps<{
-    showAlert: (message: string) => void;
+    showAlert: ShowAlert;
     confirmAction: (options: ConfirmOptions) => Promise<string | null>;
 }>();
 const player = useMusicPlayer();
@@ -28,7 +30,8 @@ const query = ref('');
 const results = ref<MusicTrack[]>([]);
 const offset = ref(0);
 const total = ref(0);
-const busy = ref(false);
+const pending = ref<'read' | 'write' | null>(null);
+const busy = computed(() => pending.value !== null);
 const status = ref('');
 let generation = 0;
 
@@ -49,24 +52,24 @@ function reset() {
     suggestedTitle.value = query.value = status.value = brokenCover.value = '';
     results.value = [];
     total.value = offset.value = 0;
-    busy.value = false;
+    pending.value = null;
     page.value = 'lists';
 }
 
 // 对话框关闭、账号切换后，迟到的响应不能再写回状态。
-async function run<T>(request: () => Promise<T>, apply: (value: T) => void) {
+async function run<T>(operation: 'read' | 'write', request: () => Promise<T>, apply: (value: T) => void) {
     if (busy.value) return;
     const token = generation;
-    busy.value = true;
+    pending.value = operation;
     status.value = '';
     try {
         const value = await request();
         if (token === generation) apply(value);
     } catch (error) {
         if (token === generation) props.showAlert(error instanceof Error && error.message
-            ? error.message : '操作失败，请稍后重试');
+            ? error.message : '操作失败，请稍后重试', 'error');
     } finally {
-        if (token === generation) busy.value = false;
+        if (token === generation) pending.value = null;
     }
 }
 
@@ -83,7 +86,7 @@ function open(tracks: MusicTrack[] = [], title = '') {
     playlists.value = [];
     loaded.value = false;
     openDialog(dialog.value!);
-    return run(listPlaylists, items => {
+    return run('read', listPlaylists, items => {
         playlists.value = items;
         loaded.value = true;
     });
@@ -123,7 +126,7 @@ function move(index: number, step: number) {
 
 function save() {
     const item = draft.value!;
-    return run(() => savePlaylist(item), saved => {
+    return run('write', () => savePlaylist(item), saved => {
         playlists.value = [saved, ...playlists.value.filter(entry => entry.id !== saved.id)];
         page.value = 'lists';
         status.value = `已保存「${saved.title}」`;
@@ -136,11 +139,11 @@ function save() {
 async function remove(item: Playlist) {
     const token = generation;
     const confirmed = await props.confirmAction({
-        title: '删除歌单', description: `确定删除「${item.title}」？本地音频文件和播放队列会保留。`,
-        action: '删除', destructive: true,
+        title: '确认删除歌单？', description: `「${item.title}」将被删除，本地音频文件和播放队列会保留。`,
+        action: '删除歌单', destructive: true,
     });
     if (confirmed === null || token !== generation) return;
-    await run(() => deletePlaylist(item), () => {
+    await run('write', () => deletePlaylist(item), () => {
         playlists.value = playlists.value.filter(entry => entry.id !== item.id);
         status.value = '已删除歌单';
     });
@@ -161,7 +164,7 @@ function search(start = 0) {
     page.value = 'library';
     results.value = [];
     total.value = 0;
-    return run(() => searchTracks(query.value.trim(), start), data => {
+    return run('read', () => searchTracks(query.value.trim(), start), data => {
         results.value = data.tracks;
         offset.value = start;
         total.value = data.total;
@@ -223,21 +226,24 @@ defineExpose({open, reset});
         </button>
         <button id="music-dismiss" type="button" aria-label="关闭播放器并清空队列" title="关闭播放器并清空队列"
             @click="player.clearQueue">×</button>
-        <p v-if="notice" class="music-notice" role="status">{{ notice }}</p>
+        <InlineNotice v-if="notice" class="music-notice" kind="warning">{{ notice }}</InlineNotice>
     </section>
 
-    <dialog ref="dialog" id="music-dialog" aria-labelledby="music-heading" @cancel.prevent="reset" @click.self="reset">
-        <div class="music-panel">
-            <header>
+    <dialog ref="dialog" id="music-dialog" class="app-dialog" aria-labelledby="music-heading" :aria-busy="busy"
+        @cancel.prevent="pending !== 'write' && reset()">
+        <DialogHeader title-id="music-heading" :title="heading" close-id="music-close"
+            :disabled="pending === 'write'" autofocus @close="reset">
+            <template #leading>
                 <button v-if="page === 'edit' || page === 'library'" id="playlist-back" type="button"
-                    :disabled="busy" @click="back">返回</button>
-                <h2 id="music-heading">{{ heading }}</h2>
-                <button v-if="page === 'queue'" type="button" @click="open()">我的歌单</button>
-                <button v-else-if="page === 'lists' && queue.length" type="button" :disabled="busy"
-                    @click="showQueue">播放队列</button>
-                <button type="button" class="music-close" aria-label="关闭窗口" @click="reset">×</button>
-            </header>
-            <p v-if="busy || status" class="music-status" role="status">{{ busy ? '正在处理…' : status }}</p>
+                    class="ui-link" :disabled="busy" @click="back">返回</button>
+            </template>
+            <button v-if="page === 'queue'" class="ui-link" type="button" @click="open()">我的歌单</button>
+            <button v-else-if="page === 'lists' && queue.length" class="ui-link" type="button"
+                :disabled="busy" @click="showQueue">播放队列</button>
+        </DialogHeader>
+        <div class="music-panel">
+            <p v-if="busy" class="music-status" role="status">{{ pending === 'write' ? '正在提交…' : '正在读取…' }}</p>
+            <InlineNotice v-else-if="status" kind="success">{{ status }}</InlineNotice>
             <template v-if="page === 'queue'">
                 <div class="music-actions">
                     <button id="music-mode" type="button" title="切换播放模式" @click="player.cycleMode">
@@ -261,13 +267,13 @@ defineExpose({open, reset});
                 <p v-if="!queue.length" class="music-empty">队列为空，可从我的歌单选择音乐。</p>
                 <footer v-else>
                     <span>{{ playlistTitle || '当前队列' }} · {{ queue.length }} 首</span>
-                    <button id="music-save-queue" class="music-primary" type="button"
+                    <button id="music-save-queue" class="ui-button ui-primary" type="button"
                         @click="open(queue, playlistTitle)">保存当前队列</button>
                 </footer>
             </template>
             <template v-else-if="page === 'lists'">
                 <div v-if="loaded" class="music-actions">
-                    <button id="playlist-new" class="music-primary" type="button" :disabled="busy"
+                    <button id="playlist-new" class="ui-button ui-primary" type="button" :disabled="busy"
                         @click="edit()">＋ 新建歌单</button>
                     <button v-if="queue.length && !incoming.length" type="button" :disabled="busy"
                         @click="open(queue, playlistTitle)">保存当前队列</button>
@@ -296,7 +302,7 @@ defineExpose({open, reset});
                 </ul>
             </template>
             <template v-else-if="page === 'edit' && draft">
-                <input id="playlist-title" v-model="draft.title" type="text" placeholder="歌单名称" maxlength="60"
+                <input id="playlist-title" class="ui-field" v-model="draft.title" type="text" placeholder="歌单名称" maxlength="60"
                     aria-label="歌单名称" autocomplete="off" :disabled="busy">
                 <div class="music-actions">
                     <button id="playlist-library" type="button" :disabled="busy" @click="openLibrary">＋ 从曲库添加</button>
@@ -318,15 +324,15 @@ defineExpose({open, reset});
                 </ol>
                 <footer>
                     <span>{{ draft.track_ids.length }} 首{{ draft.track_ids.length > 500 ? '，最多可保存 500 首' : '' }}</span>
-                    <button id="playlist-save" type="button" class="music-primary"
+                    <button id="playlist-save" type="button" class="ui-button ui-primary"
                         :disabled="busy || !draft.title.trim() || draft.track_ids.length > 500" @click="save">保存歌单</button>
                 </footer>
             </template>
             <template v-else-if="page === 'library' && draft">
                 <form class="music-actions" @submit.prevent="search()">
-                    <input v-model="query" type="search" aria-label="搜索本地曲库" placeholder="搜索歌曲或歌手"
+                    <input v-model="query" class="ui-field" type="search" aria-label="搜索本地曲库" placeholder="搜索歌曲或歌手"
                         maxlength="100" :disabled="busy">
-                    <button type="submit" class="music-primary" :disabled="busy">搜索</button>
+                    <button type="submit" class="ui-button ui-primary" :disabled="busy">搜索</button>
                 </form>
                 <p v-if="!busy && !results.length" class="music-empty">没有找到可添加的本地歌曲。</p>
                 <ul class="music-items">
@@ -341,7 +347,7 @@ defineExpose({open, reset});
                         @click="search(offset - tracksPerPage)">上一页</button>
                     <button v-if="total > tracksPerPage" type="button" :disabled="busy || offset + tracksPerPage >= total"
                         @click="search(offset + tracksPerPage)">下一页</button>
-                    <button type="button" class="music-primary" :disabled="busy" @click="back">完成 · {{ draft.track_ids.length }} 首</button>
+                    <button type="button" class="ui-button ui-primary" :disabled="busy" @click="back">完成 · {{ draft.track_ids.length }} 首</button>
                 </footer>
             </template>
         </div>

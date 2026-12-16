@@ -1,6 +1,5 @@
 /* ========== 主题四：晚风夜色（深色） ========== */
 
-/* 变量覆盖聊天区、菜单和侧栏；设置、资料和确认弹窗原本写死浅色，这里单独覆盖。 */
 html.theme4 {
     color-scheme: dark;
 
@@ -19,10 +18,6 @@ html.theme4 {
     --input-border: #465064;
     --input-focus: #7fa6e6;
 
-    --btn-bg: #4a6ca4;
-    --btn-hover: #5a7cb6;
-    --btn-text: #fff;
-
     --scroll-track: rgba(255, 255, 255, 0.04);
     --scroll-thumb: #3b4456;
     --scroll-thumb-hover: #566179;
@@ -31,7 +26,14 @@ html.theme4 {
     --menu-hover: #2c3341;
     --menu-text: #dde3ec;
 
-    --alert-color: #34507d;
+    --action-bg: #4a6ca4;
+    --action-hover: #5374aa;
+    --danger: #ff9fa6;
+    --success: #72d5af;
+    --warning: #ffc378;
+    --field-bg: #171b23;
+    --control-line: #48546a;
+    --dialog-backdrop: rgb(0 0 0 / 50%);
 
     --setting-bg: #1e232d;
     --select-accent: #93b4ec;
@@ -62,105 +64,11 @@ html.theme4 #userInput::placeholder { color: #7f8899; }
 html.theme4 #chat-composer { box-shadow: 0 3px 14px rgb(0 0 0 / 35%); }
 html.theme4 #comeToBottom img { filter: invert(1); }
 html.theme4 :is(.user_avatar, .assistant_avatar) { background: #2a303c; }
-html.theme4 :is(.sidebar-btn, #menuBtn) {
-    background: var(--menu-bg);
-    border: 1px solid var(--chat-border);
-}
-html.theme4 :is(.sidebar-btn, #menuBtn):hover { background: var(--menu-hover); }
-
-/* --- 提示弹窗 --- */
-html.theme4 #alert-window-container { background-color: rgba(8, 10, 14, 0.6); }
-html.theme4 .alert-window { box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); }
-html.theme4 .alert-window .alert-window-header { border-bottom-color: rgba(255, 255, 255, 0.2); }
-html.theme4 .alert-window .alert-window-button button { color: var(--user-text); }
-
-/* --- 设置界面 --- */
-html.theme4 #setting-container {
-    --setting-bg: #1e232d;
-    --menu-text: #e2e7ef;
-    --menu-hover: #2a303c;
-    --chat-border: #343b4a;
-    --input-bg: #171b23;
-    --input-border: #424a5b;
-    --select-accent: #a9c1ee;
-    --btn-bg: #dfe5ee;
-    --btn-text: #14171e;
-    color-scheme: dark;
-    background-color: rgba(8, 10, 14, 0.55);
-}
-html.theme4 #setting-container .setting-head { border-bottom-color: rgba(255, 255, 255, 0.16); }
-html.theme4 :is(#model-info-view .info-item, .preference-row) { border-bottom-color: rgba(255, 255, 255, 0.06); }
-html.theme4 .form-group input { border-color: #3a4252; }
-html.theme4 .settings-select {
-    background: color-mix(in srgb, var(--setting-bg) 90%, var(--select-accent));
-    box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
-}
-@supports (appearance: base-select) and selector(select::picker(select)) {
-    html.theme4 .settings-select::picker(select) {
-        background: color-mix(in srgb, var(--setting-bg) 94%, var(--select-accent));
-        box-shadow: 0 10px 28px rgb(0 0 0 / 45%), 0 2px 5px rgb(0 0 0 / 25%);
-    }
-    html.theme4 .settings-select option:checked {
-        background: color-mix(in srgb, var(--select-accent) 18%, var(--setting-bg));
-    }
-    html.theme4 .settings-select option:enabled:hover,
-    html.theme4 .settings-select option:focus-visible {
-        background: color-mix(in srgb, var(--select-accent) 12%, var(--setting-bg));
-    }
-}
-html.theme4 .settings-button-primary:enabled:hover { border-color: #c9d1dd; background: #c9d1dd; }
-html.theme4 :is(.settings-button-danger, .danger-button) { border-color: #6d3035; color: #ff9b9b; }
-html.theme4 :is(.settings-button-danger, .danger-button):enabled:hover { background: #3a2023; }
-
-/* --- 个人资料与确认弹窗 --- */
-html.theme4 :is(#profile-dialog, .confirm-dialog) {
-    border-color: #343b4a;
-    background: #1e232d;
-    color: #e2e7ef;
-    color-scheme: dark;
-    box-shadow: 0 12px 40px rgb(0 0 0 / 45%);
-}
-html.theme4 :is(#profile-dialog, .confirm-dialog)::backdrop { background: rgb(0 0 0 / 50%); }
-html.theme4 .confirm-dialog > p { color: #a9b1be; }
-html.theme4 #profile-preview { background: #2a303c; }
-html.theme4 :is(.profile-account, .profile-text-button, .profile-password-link span) { color: #9aa3b2; }
-html.theme4 .profile-text-button:hover { color: #e2e7ef; }
-html.theme4 .profile-input { border-color: #424a5b; background: #171b23; }
-html.theme4 .avatar-choice:has(input:checked) { border-color: #dfe5ee; background: #262c38; }
-html.theme4 :is(.profile-password-link, #profile-dialog .profile-account-actions) { border-top-color: #343b4a; }
-html.theme4 :is(.profile-secondary, .confirm-actions button) { border-color: #424a5b; background: #262c38; color: #dde3ec; }
-html.theme4 :is(.profile-primary, .confirm-actions .confirm-primary) { border-color: #dfe5ee; background: #dfe5ee; color: #14171e; }
-html.theme4 .confirm-actions .confirm-destructive { border-color: #c2414b; background: #c2414b; color: #fff; }
-html.theme4 :is(#profile-dialog button, .avatar-choice, .confirm-actions button, .danger-button):is(:focus-visible, :focus-within) {
-    outline-color: #9aa3b2;
-}
-
 /* --- 引用条、时间分隔、气泡操作栏与 Agent 组件深色覆盖 --- */
 html.theme4 #chat-quote-bar { box-shadow: 0 2px 10px rgb(0 0 0 / 32%); }
 html.theme4 .bubble-quote { background: rgba(255, 255, 255, 0.1); }
 html.theme4 .bubble-actions { box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35); }
-html.theme4 .sendbtn.is-stop {
-    --btn-bg: #c2414b;
-    --btn-hover: #d3505a;
-}
 html.theme4 .chat-empty-avatar { background: #2a303c; }
-html.theme4 .conv-action-danger:enabled:hover {
-    color: #ff9b9b;
-    background: rgba(248, 113, 113, 0.16);
-}
-html.theme4 .md-code-copy[data-copied="true"] {
-    border-color: rgba(74, 222, 128, 0.45);
-    color: #4ade80;
-}
-html.theme4 .tool-status-badge.is-running {
-    color: #93c5fd;
-    background: rgba(96, 165, 250, 0.16);
-}
-html.theme4 .tool-status-badge.is-ok {
-    color: #4ade80;
-    background: rgba(74, 222, 128, 0.15);
-}
-
 /* Highlight.js 深色主题语法高亮 */
 html.theme4 .hljs-comment,
 html.theme4 .hljs-quote { color: #8b949e; }

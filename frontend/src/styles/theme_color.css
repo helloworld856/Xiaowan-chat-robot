@@ -1,47 +1,19 @@
 /* ========== 主题色管理 ========== */
 
 /* 组件统一读取这些颜色和阴影变量，主题只改变量值。 */
-:root{
-    /* 背景 */
-    --bg-gradient: #f4f6f9;
-
-    /* 聊天容器 */
-    --chat-bg: #fff;
-    --chat-border: #dce3ec;
-    --chat-shadow: 0 4px 20px rgba(33, 51, 75, 0.07);
-
-    /* 消息气泡 */
-    --user-bubble: #e2edfc;
-    --user-text: #18375c;
-    --bot-bubble: #eff2f6;
-    --bot-text: #242e3a;
-
-    /* 输入区域 */
-    --input-bg: #fff;
-    --input-border: #8293a8;
-    --input-focus: #315e98;
-
-    /* 发送按钮 */
-    --btn-bg: #315e98;
-    --btn-hover: #264c7e;
-    --btn-text: #fff;
-
-    /* 滚动条 */
+:root {
+    --action-bg: var(--select-accent);
+    --action-hover: color-mix(in srgb, var(--action-bg) 85%, black);
+    --destructive-bg: #b32b36;
+    --destructive-hover: #99222d;
+    --danger: var(--destructive-bg);
+    --success: #137459;
+    --warning: #925109;
+    --field-bg: #fff;
+    --control-line: #c4cdd9;
+    --dialog-backdrop: rgb(14 22 36 / 36%);
     --scroll-track: rgba(0, 0, 0, 0.05);
-    --scroll-thumb: #b8c7d8;
-    --scroll-thumb-hover: #8399b3;
-
-    /* 菜单 */
-    --menu-bg: #fff;
-    --menu-hover: #edf3fb;
     --menu-text: #333;
-
-    /* 提示弹窗按钮 */
-    --alert-color: #e2edfc;
-
-    /* 设置界面 */
-    --setting-bg: #fff;
-    --select-accent: #315e98;
 
     /* 代码与工具卡片 */
     --code-bg: #f6f8fa;
@@ -54,113 +26,135 @@
     --tool-bg: rgba(255, 255, 255, 0.72);
 }
 
-/* 默认主题：海阔天空（清新蓝） */
+/* 默认白 */
+html.theme0 {
+    --bg-gradient: #f7f7f7;
+    --chat-bg: #fff;
+    --chat-border: #e1e1e1;
+    --chat-shadow: 0 4px 20px rgb(0 0 0 / 5%);
+    --shade-rgb: 0 0 0;
+
+    --user-bubble: #222;
+    --user-text: #fff;
+    --bot-bubble: #f2f2f2;
+    --bot-text: #202020;
+
+    --input-bg: #fff;
+    --input-border: #c6c6c6;
+    --input-focus: #555;
+    --control-line: #d0d0d0;
+    --select-accent: #191919;
+    --action-hover: #393939;
+    --success: #303030;
+    --warning: #444;
+
+    --scroll-thumb: #c4c4c4;
+    --scroll-thumb-hover: #909090;
+    --menu-bg: #fff;
+    --menu-hover: #f0f0f0;
+    --menu-text: #202020;
+    --setting-bg: #fff;
+    --dialog-backdrop: rgb(0 0 0 / 34%);
+
+    --code-bg: #fafafa;
+    --code-header-bg: #ededed;
+    --code-border: #dedede;
+    --code-fg: #202020;
+    --code-muted: #626262;
+    --code-inline-bg: rgb(0 0 0 / 7%);
+    --code-inline-fg: #161616;
+    accent-color: var(--select-accent);
+}
+
+html.theme0 ::selection { background: #222; color: #fff; }
+html.theme0 .user_bubble ::selection { background: #fff; color: #111; }
+
+/* 海阔天空 */
 html.theme1 {
     /* 背景 */
     --bg-gradient: linear-gradient(135deg, rgb(205, 228, 236) 0%, rgb(148, 209, 234) 50%, rgb(66, 186, 234) 100%);
-    
+
     /* 聊天容器 */
     --chat-bg: rgba(255, 255, 255, 0.752);
     --chat-border: rgba(255, 255, 255, 0.3);
     --chat-shadow: 0 8px 32px rgba(31, 38, 135, 0.15);
-    
+
     /* 消息气泡 */
     --user-bubble: skyblue;
     --user-text: #12374b;
     --bot-bubble: rgba(255, 255, 255, 0.95);
     --bot-text: #333;
-    
+
     /* 输入区域 */
     --input-bg: rgba(255, 255, 255, 0.9);
     --input-border: rgba(102, 126, 234, 0.3);
     --input-focus: rgba(102, 126, 234, 0.5);
-    
-    /* 按钮 */
-    --btn-bg: linear-gradient(135deg, rgb(157, 195, 248), rgba(62, 140, 249, 0.949));
-    --btn-hover: linear-gradient(135deg, rgba(61, 127, 239, 0.711), rgba(0, 119, 255, 0.804));
-    --btn-text: #fff;
-    
+
     /* 滚动条 */
     --scroll-track: rgba(0, 0, 0, 0.05);
     --scroll-thumb: rgba(102, 126, 234, 0.3);
     --scroll-thumb-hover: rgba(102, 126, 234, 0.5);
-    
+
     /* 菜单 */
     --menu-bg: rgba(255, 255, 255, 0.95);
     --menu-hover: rgba(102, 126, 234, 0.1);
     --menu-text: #333;
-    
-    /* 提示弹窗按钮 */
-    --alert-color: #32ceed9d;
-    
+
     /* 设置界面 */
     --setting-bg: white;
     --select-accent: #285fc3;
-
 }
 
-/* 主题一：夏日海岸（温暖橙） */
+/* 夏日海岸 */
 html.theme2 {
     --bg-gradient: linear-gradient(135deg, #f5af19 0%, #f12711 50%, #ff6b6b 100%);
-    
+
     --chat-bg: rgba(255, 252, 245, 0.9);
     --chat-border: rgba(255, 200, 100, 0.3);
     --chat-shadow: 0 8px 32px rgba(241, 39, 17, 0.15);
-    
+
     --user-bubble: #f5af19;
     --user-text: #402509;
     --bot-bubble: rgba(255, 250, 240, 0.95);
     --bot-text: #5a4a3a;
-    
+
     --input-bg: rgba(255, 252, 245, 0.95);
     --input-border: rgba(245, 175, 25, 0.3);
     --input-focus: rgba(245, 175, 25, 0.5);
-    
-    --btn-bg: linear-gradient(135deg, #f5af19, #f12711);
-    --btn-hover: linear-gradient(135deg, #f12711, #f5af19);
-    --btn-text: #fff;
-    
+
     --scroll-thumb: rgba(245, 175, 25, 0.3);
     --scroll-thumb-hover: rgba(245, 175, 25, 0.5);
-    
+
     --menu-bg: rgba(255, 252, 245, 0.98);
     --menu-hover: rgba(245, 175, 25, 0.15);
-    
-    --alert-color: #f5af19;
 
     /* 设置界面 */
     --setting-bg: white;
     --select-accent: #8f4d08;
 }
 
-/* 主题二：樱雨绵绵（温柔粉） */
+/* 樱雨绵绵 */
 html.theme3 {
     --bg-gradient: linear-gradient(135deg, #ffecd2 0%, #f1a189 50%, #f55257 100%);
-    
+
     --chat-bg: rgba(255, 255, 255, 0.88);
     --chat-border: rgba(255, 182, 193, 0.4);
     --chat-shadow: 0 8px 32px rgba(255, 154, 158, 0.2);
-    
+
     --user-bubble: #ff9a9e;
     --user-text: #5a3e4b;
     --bot-bubble: rgba(255, 255, 255, 0.95);
     --bot-text: #5a3e4b;
-    
+
     --input-bg: rgba(255, 255, 255, 0.92);
     --input-border: rgba(255, 154, 158, 0.3);
     --input-focus: rgba(255, 154, 158, 0.5);
-    
-    --btn-bg: linear-gradient(135deg, #ff9a9e, #fecfef);
-    --btn-hover: linear-gradient(135deg, #fecfef, #ff9a9e);
-    --btn-text: #5a3e4b;
-    
+
     --scroll-thumb: rgba(255, 154, 158, 0.3);
     --scroll-thumb-hover: rgba(255, 154, 158, 0.5);
-    
+
     --menu-bg: rgba(255, 255, 255, 0.98);
     --menu-hover: rgba(255, 154, 158, 0.15);
-    
-    --alert-color: #ff9a9e;
 
     /* 设置界面 */
     --setting-bg: white;

@@ -150,6 +150,7 @@
 }
 
 html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
+html.theme0 .bubble-quote { background: rgb(255 255 255 / 12%); }
 
 .user_bubble {
     background: var(--user-bubble);
@@ -204,10 +205,13 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
     height: 0.3rem;
 }
 
-.user-bubble-actions { right: 0; }
-.assistant-bubble-actions { left: 0; }
+.user-bubble-wrap .bubble-actions { right: 0; }
+.assistant-bubble-wrap .bubble-actions { left: 0; }
+#chatBox :is(.user_message, .assistant_message):last-child:has(.bubble-actions) {
+    margin-bottom: var(--action-space, 3rem);
+}
 
-.bubble-wrap:focus-within .bubble-actions,
+.bubble-actions:focus-within,
 .bubble-wrap.actions-visible .bubble-actions {
     opacity: 1;
     pointer-events: auto;
@@ -221,15 +225,22 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
 }
 
 .bubble-action-btn {
-    padding: 0.12rem 0.42rem;
+    min-height: 32px;
+    padding: 4px 10px;
     border: 0;
     border-radius: 0.35rem;
     background: transparent;
     color: var(--menu-text);
     font: inherit;
-    font-size: 0.72rem;
+    font-size: 0.8125rem;
     line-height: 1.35;
     cursor: pointer;
+}
+
+.bubble-action-btn[data-copied="true"] { color: var(--success); }
+@media (max-width: 600px), (pointer: coarse) {
+    .bubble-action-btn { min-height: 44px; min-width: 52px; }
+    #chatBox { --action-space: 3.5rem; }
 }
 
 .bubble-action-btn:enabled:hover {
@@ -406,7 +417,8 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
 }
 
 .md-code-copy {
-    padding: 0.14rem 0.5rem;
+    min-height: 32px;
+    padding: 0.2rem 0.6rem;
     border: 1px solid var(--code-border);
     border-radius: 5px;
     background: transparent;
@@ -423,8 +435,8 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
 }
 
 .md-code-copy[data-copied="true"] {
-    border-color: rgba(22, 163, 74, 0.45);
-    color: #15803d;
+    border-color: color-mix(in srgb, var(--success) 50%, transparent);
+    color: var(--success);
 }
 
 .md-code-pre {
@@ -484,6 +496,14 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
 .hljs-addition { color: #116329; background: #dafbe1; }
 .hljs-deletion { color: #82071e; background: #ffebe9; }
 
+/* 黑白主题用字重、灰度和删除线区分语法及变更。 */
+html.theme0 .hljs [class] { color: var(--code-fg); }
+html.theme0 .hljs :is(.hljs-keyword, .hljs-title, .hljs-built_in, .hljs-name) { font-weight: 700; }
+html.theme0 .hljs :is(.hljs-comment, .hljs-quote) { color: var(--code-muted); }
+html.theme0 .hljs :is(.hljs-number, .hljs-string, .hljs-regexp) { color: #505050; }
+html.theme0 .hljs .hljs-addition { background: #e2e2e2; font-weight: 600; }
+html.theme0 .hljs .hljs-deletion { background: #eee; text-decoration: line-through; }
+
 /* --- 可折叠工具调用卡片 --- */
 .tool-card {
     border: 1px solid var(--code-border);
@@ -503,6 +523,7 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
     list-style: none;
 }
 
+.tool-card-summary:focus-visible { outline: 2px solid var(--select-accent); outline-offset: -2px; }
 .tool-card-summary::-webkit-details-marker {
     display: none;
 }
@@ -536,6 +557,7 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
 }
 
 .tool-status-badge {
+    background: color-mix(in srgb, currentColor 10%, transparent);
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -555,10 +577,7 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
     flex-shrink: 0;
 }
 
-.tool-status-badge.is-running {
-    color: #1d4ed8;
-    background: rgba(37, 99, 235, 0.12);
-}
+.tool-status-badge.is-running { color: var(--select-accent); }
 
 .tool-status-badge.is-running .tool-status-dot {
     width: 0.62rem;
@@ -569,15 +588,8 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
     animation: toolSpin 0.8s linear infinite;
 }
 
-.tool-status-badge.is-ok {
-    color: #15803d;
-    background: rgba(22, 163, 74, 0.12);
-}
-
-.tool-status-badge.is-error {
-    color: var(--code-muted);
-    background: color-mix(in srgb, currentColor 10%, transparent);
-}
+.tool-status-badge.is-ok { color: var(--success); }
+.tool-status-badge.is-error { color: var(--danger); }
 
 @keyframes toolSpin {
     from { transform: rotate(0deg); }
@@ -668,6 +680,7 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
 /* --- 响应式调整 --- */
 @media (prefers-reduced-motion: reduce) {
     .chat-typing-dots .typing-dot,
+    .assistant-step-pending .typing-dot,
     .tool-status-badge.is-running .tool-status-dot {
         animation: none;
     }
@@ -682,6 +695,9 @@ html.theme0 :is(.user_bubble, .assistant_card) { box-shadow: none; }
 }
 
 @media (max-width: 600px) {
+    .tool-card-summary { min-height: 44px; padding-inline: 10px; }
+    .tool-card-title { white-space: normal; overflow-wrap: anywhere; }
+    .md-code-copy { min-height: 40px; }
     .user-bubble-wrap {
         max-width: 84%;
     }

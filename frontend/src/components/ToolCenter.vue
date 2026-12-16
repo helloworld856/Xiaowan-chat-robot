@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import InlineNotice from './InlineNotice.vue';
+import type {ShowAlert} from '../ts/dialogs.ts';
+import DialogHeader from './DialogHeader.vue';
 import {computed, ref} from 'vue';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration} from '../ts/api.ts';
 import {toolsAPI, type ChatTool} from '../ts/tools.ts';
 
-const props = defineProps<{showAlert: (message: string) => void}>();
+const props = defineProps<{showAlert: ShowAlert}>();
 const dialog = ref<HTMLDialogElement | null>(null);
 const tools = ref<ChatTool[]>([]);
 const loading = ref(false);
@@ -51,7 +54,7 @@ async function request(selection?: string[]) {
             warning.value = settings.warning ?? '';
         } else {
             reset();
-            props.showAlert('工具设置已保存。');
+            props.showAlert('工具设置已保存。', 'success');
         }
     } catch (reason) {
         if (current() && !(reason instanceof AuthRequiredError || reason instanceof CancelledRequestError)) {
@@ -82,22 +85,17 @@ defineExpose({open, reset});
 </script>
 
 <template>
-    <dialog id="tool-center" ref="dialog" aria-labelledby="tools-title" :aria-busy="loading || saving"
+    <dialog id="tool-center" ref="dialog" class="app-dialog" aria-labelledby="tools-title" :aria-busy="loading || saving"
         @cancel.prevent="!saving && reset()">
+        <DialogHeader title-id="tools-title" title="工具管理中心" close-id="tools-close" :disabled="saving" @close="reset"/>
         <form id="tool-form" @submit.prevent="save">
-            <header class="tools-head">
-                <h2 id="tools-title">工具管理中心</h2>
-                <button class="tools-close" type="button" aria-label="关闭" :disabled="saving" @click="reset">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
-                </button>
-            </header>
             <div class="tools-body">
                 <p v-if="loading" role="status" class="tools-status">正在读取工具设置…</p>
                 <template v-else-if="tools.length">
-                    <p v-if="warning" role="alert" class="tools-status">{{ warning }}</p>
+                    <InlineNotice v-if="warning" kind="warning" class="tools-status">{{ warning }}</InlineNotice>
                     <div class="tools-summary">
                         <span aria-live="polite">已开启 {{ enabled.length }} / {{ tools.length }}</span>
-                        <button id="tools-toggle-all" type="button" :disabled="saving" @click="toggleAll">
+                        <button id="tools-toggle-all" class="ui-link" type="button" :disabled="saving" @click="toggleAll">
                             {{ allEnabled ? '全部关闭' : '全部开启' }}
                         </button>
                     </div>
@@ -113,13 +111,13 @@ defineExpose({open, reset});
                     </button>
                 </template>
             </div>
-            <p v-if="error" class="tools-error" role="alert">
+            <InlineNotice v-if="error" kind="error" class="tools-error">
                 {{ error }}
-                <button v-if="!tools.length" id="tools-retry" type="button" @click="request()">重试</button>
-            </p>
-            <footer class="tools-actions">
-                <button type="button" id="tools-cancel" :disabled="saving" @click="reset">取消</button>
-                <button type="submit" id="tools-save" :disabled="loading || saving || !changed">
+                <button v-if="!tools.length" id="tools-retry" class="ui-link" type="button" @click="request()">重试</button>
+            </InlineNotice>
+            <footer class="dialog-actions">
+                <button type="button" id="tools-cancel" class="ui-button" :disabled="saving" @click="reset">取消</button>
+                <button type="submit" id="tools-save" class="ui-button ui-primary" :disabled="loading || saving || !changed">
                     {{ saving ? '保存中…' : '保存' }}
                 </button>
             </footer>

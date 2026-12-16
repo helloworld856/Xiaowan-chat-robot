@@ -30,7 +30,7 @@ export async function listPlaylists() {
 
 export async function savePlaylist({id, revision, title, track_ids}: Playlist) {
     const data = await requestJSON<{playlist: PlaylistData}>(id ? `${base}/${encodeURIComponent(id)}` : base, {
-        method: id ? 'PUT' : 'POST',
+        method: id ? 'PUT' : 'POST', signal: AbortSignal.timeout(15000),
         body: JSON.stringify({title: title.trim(), track_ids, revision: id ? revision : undefined}),
     }, '保存歌单失败，请检查名称和曲目后再试');
     return normalizePlaylist(data.playlist);
@@ -38,7 +38,7 @@ export async function savePlaylist({id, revision, title, track_ids}: Playlist) {
 
 export function deletePlaylist({id, revision}: Playlist) {
     return requestJSON<{ok: boolean}>(`${base}/${encodeURIComponent(id)}?revision=${revision}`,
-        {method: 'DELETE'}, '删除歌单失败，请稍后重试');
+        {method: 'DELETE', signal: AbortSignal.timeout(15000)}, '删除歌单失败，请稍后重试');
 }
 
 export const tracksPerPage = 30;

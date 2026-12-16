@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {nextTick, onBeforeUnmount, ref} from 'vue';
 import {closeDialog, openDialog, resetDialog} from '../ts/dialogs.ts';
-import type {ConfirmOptions} from '../ts/dialogs.ts';
+import FeedbackIcon from './FeedbackIcon.vue';
+import type {ConfirmOptions, FeedbackKind} from '../ts/dialogs.ts';
 
 const emit = defineEmits<{'alert-closed': []}>();
 const logout = ref<HTMLDialogElement | null>(null);
@@ -9,8 +10,12 @@ const confirmation = ref<HTMLDialogElement | null>(null);
 const alert = ref<HTMLDialogElement | null>(null);
 const password = ref<HTMLInputElement | null>(null);
 const options = ref<ConfirmOptions | null>(null);
-const message = ref('');
-const alertQueue: string[] = [];
+const titles: Record<FeedbackKind, string> = {
+    info: '提示', success: '操作成功', validation: '请检查输入', warning: '请注意', error: '操作未完成',
+};
+type AlertMessage = {text: string; kind: FeedbackKind};
+const activeAlert = ref<AlertMessage | null>(null);
+const alertQueue: AlertMessage[] = [];
 let pending: {dialog: HTMLDialogElement; resolve: (value: string | null) => void} | null = null;
 let alertRevision = 0;
 
@@ -33,7 +38,7 @@ function submitConfirmation() {
     const currentPassword = requiresPassword ? password.value?.value ?? '' : '';
     if (requiresPassword && !currentPassword) {
         password.value?.focus();
-        showAlert('请输入当前密码');
+        showAlert('请输入当前密码', 'validation');
         return;
     }
     finishConfirmation(currentPassword);
@@ -54,15 +59,15 @@ function confirmAction(next: ConfirmOptions) {
 }
 
 function presentAlert() {
-    message.value = alertQueue[0];
+    activeAlert.value = alertQueue[0];
     const revision = ++alertRevision;
     void nextTick(() => {
         if (alert.value && revision === alertRevision) openDialog(alert.value);
     });
 }
 
-function showAlert(text: string) {
-    alertQueue.push(text);
+function showAlert(text: string, kind: FeedbackKind = 'info') {
+    alertQueue.push({text, kind});
     if (alertQueue.length === 1) presentAlert();
 }
 
@@ -75,7 +80,7 @@ async function dismissAlert() {
     alertQueue.shift();
     if (alertQueue.length) presentAlert();
     else {
-        message.value = '';
+        activeAlert.value = null;
         emit('alert-closed');
     }
 }
@@ -84,7 +89,7 @@ function reset() {
     finishConfirmation(null);
     alertRevision++;
     alertQueue.length = 0;
-    message.value = '';
+    activeAlert.value = null;
     if (alert.value) resetDialog(alert.value);
 }
 
@@ -93,38 +98,38 @@ defineExpose({confirmAction, showAlert, reset});
 </script>
 
 <template>
-    <dialog id="logout-dialog" ref="logout" class="confirm-dialog" role="alertdialog"
+    <dialog id="logout-dialog" ref="logout" class="app-dialog confirm-dialog" role="alertdialog"
         aria-labelledby="logout-title" aria-describedby="logout-description" @cancel.prevent="finishConfirmation(null)">
-        <h2 id="logout-title">{{ options?.title }}</h2>
+        <h2 id="logout-title"><FeedbackIcon kind="info"/>{{ options?.title }}</h2>
         <p id="logout-description">{{ options?.description }}</p>
-        <div class="confirm-actions">
-            <button id="logout-cancel" type="button" autofocus @click="finishConfirmation(null)">取消</button>
-            <button id="logout-confirm" class="confirm-primary" type="button" @click="finishConfirmation('')">{{ options?.action }}</button>
+        <div class="dialog-actions">
+            <button id="logout-cancel" class="ui-button" type="button" autofocus @click="finishConfirmation(null)">取消</button>
+            <button id="logout-confirm" class="ui-button ui-primary" type="button" @click="finishConfirmation('')">{{ options?.action }}</button>
         </div>
     </dialog>
-    <dialog id="data-confirm-dialog" ref="confirmation" class="confirm-dialog" role="alertdialog"
+    <dialog id="data-confirm-dialog" ref="confirmation" class="app-dialog confirm-dialog" role="alertdialog"
         aria-labelledby="data-confirm-title" aria-describedby="data-confirm-description" @cancel.prevent="finishConfirmation(null)">
-        <h2 id="data-confirm-title">{{ options?.title }}</h2>
+        <h2 id="data-confirm-title"><FeedbackIcon :kind="options?.destructive ? 'warning' : 'info'"/>{{ options?.title }}</h2>
         <p id="data-confirm-description">{{ options?.description }}</p>
         <form id="data-confirm-form" method="dialog" novalidate @submit.prevent="submitConfirmation">
             <label id="data-confirm-password-field" :hidden="!options?.password">
                 <span>当前密码</span>
-                <input id="data-confirm-password" ref="password" class="profile-input" name="current_password" type="password"
+                <input id="data-confirm-password" ref="password" class="ui-field" name="current_password" type="password"
                     autocomplete="current-password" maxlength="512" required :disabled="!options?.password">
             </label>
-            <div class="confirm-actions">
-                <button id="data-confirm-cancel" type="button" autofocus @click="finishConfirmation(null)">取消</button>
-                <button id="data-confirm-submit" class="confirm-primary" :class="{'confirm-destructive': options?.destructive}"
+            <div class="dialog-actions">
+                <button id="data-confirm-cancel" class="ui-button" type="button" autofocus @click="finishConfirmation(null)">取消</button>
+                <button id="data-confirm-submit" class="ui-button ui-primary" :class="{'ui-destructive': options?.destructive}"
                     type="submit" value="confirm">{{ options?.action }}</button>
             </div>
         </form>
     </dialog>
-    <dialog id="alert-window-container" ref="alert" role="alertdialog" aria-labelledby="alert-window-title"
+    <dialog id="alert-window-container" class="app-dialog confirm-dialog" ref="alert" role="alertdialog" aria-labelledby="alert-window-title"
         aria-describedby="alert-window-message" @cancel.prevent="dismissAlert">
-        <div class="alert-window">
-            <div class="alert-window-header"><span id="alert-window-title">提示</span></div>
-            <div class="alert-window-content" role="alert"><p id="alert-window-message">{{ message }}</p></div>
-            <div class="alert-window-button"><button type="button" @click="dismissAlert">确定</button></div>
+        <h2 id="alert-window-title"><FeedbackIcon :kind="activeAlert?.kind ?? 'info'"/>{{ titles[activeAlert?.kind ?? 'info'] }}</h2>
+        <p id="alert-window-message">{{ activeAlert?.text }}</p>
+        <div class="dialog-actions">
+            <button type="button" class="ui-button ui-primary" autofocus @click="dismissAlert">确定</button>
         </div>
     </dialog>
 </template>

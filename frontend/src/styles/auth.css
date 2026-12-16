@@ -11,100 +11,27 @@
     height: 100%;
     padding: 24px;
     overflow-y: auto;
-    background: #fafafa;
-    color-scheme: light;
+    background: var(--bg-gradient);
 }
 .login-card {
     width: min(100%, 360px);
     flex-shrink: 0;
     margin: auto;
     padding: 28px;
-    background: #fff;
-    color: #18181b;
-    border: 1px solid #e4e4e7;
-    border-radius: 12px;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+    background: var(--setting-bg);
+    color: var(--menu-text);
+    border: 1px solid var(--code-border);
+    border-radius: 16px;
+    box-shadow: var(--chat-shadow);
 }
 .login-heading { margin-bottom: 28px; }
 .login-heading h1 { font-size: 22px; line-height: 1.35; font-weight: 600; letter-spacing: -0.5px; }
 .login-fields { display: grid; gap: 20px; }
 .login-field { display: grid; gap: 8px; }
-.login-field label { font-size: 13px; line-height: 1.4; font-weight: 500; }
-.login-card input {
-    width: 100%;
-    min-width: 0;
-    height: 40px;
-    padding: 0 12px;
-    border: 1px solid #d4d4d8;
-    border-radius: 6px;
-    background: #fff;
-    color: inherit;
-    font: inherit;
-    font-size: 14px;
-}
-.login-primary {
-    width: 100%;
-    height: 40px;
-    margin-top: 24px;
-    padding: 0 16px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: #18181b;
-    color: #fff;
-    font: inherit;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 120ms;
-}
-.login-primary:hover:not(:disabled) { background: #303036; }
-.login-primary:focus-visible, .login-switch:focus-visible { outline: 2px solid #71717a; outline-offset: 3px; }
-.login-primary:disabled, .login-switch:disabled { opacity: 0.55; cursor: wait; }
-.login-switch {
-    display: block;
-    margin: 12px auto 0;
-    padding: 8px 12px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: #3f3f46;
-    font: inherit;
-    font-size: 13px;
-    cursor: pointer;
-}
-.login-switch:hover:not(:disabled) { background: #f4f4f5; }
+.login-field label { font-size: 14px; line-height: 1.4; font-weight: 500; }
+.login-primary { width: 100%; margin-top: 24px; }
+.login-switch { display: block; margin: 8px auto -8px; }
 @media (max-width: 480px) {
-    #login-screen { padding: 20px; }
-    .login-card { padding: 24px; }
-    .login-card input, .login-primary { height: 44px; }
+    #login-screen { padding: 16px; }
+    .login-card { padding: 22px; }
 }
-@media (prefers-reduced-motion: reduce) {
-    .login-card input, .login-primary { transition: none; }
-}
-.account-info { padding: 0.6rem 1rem; font-size: 0.8rem; color: var(--menu-text); border-bottom: 1px solid var(--chat-border); }
-#logout-btn { margin-top: 0.3rem; border-top: 1px solid var(--chat-border); }
-.confirm-dialog {
-    width: min(360px, calc(100% - 32px));
-    max-height: calc(100dvh - 48px);
-    margin: auto;
-    padding: 24px;
-    overflow-y: auto;
-    border: 1px solid #e4e4e7;
-    border-radius: 12px;
-    background: #fff;
-    color: #18181b;
-    color-scheme: light;
-    box-shadow: 0 12px 40px rgb(0 0 0 / 10%);
-}
-.confirm-dialog::backdrop { background: rgb(0 0 0 / 28%); }
-.confirm-dialog h2 { font-size: 18px; font-weight: 600; }
-.confirm-dialog > p { margin-top: 12px; color: #52525b; font-size: 14px; line-height: 1.6; }
-.confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
-.confirm-actions button, .danger-button { min-height: 38px; padding: 0 16px; border: 1px solid #d4d4d8; border-radius: 6px; background: #fff; color: #3f3f46; font: inherit; font-size: 13px; cursor: pointer; }
-.confirm-actions .confirm-primary { border-color: #18181b; background: #18181b; color: #fff; }
-.confirm-actions .confirm-destructive { border-color: #a61b1b; background: #a61b1b; }
-.confirm-actions button:focus-visible, .danger-button:focus-visible { outline: 2px solid #71717a; outline-offset: 3px; }
-#data-confirm-password-field:not([hidden]) { display: grid; gap: 6px; margin-top: 16px; font-size: 14px; }
-.danger-button { border-color: #e7b8b8; color: #a61b1b; }
-.danger-button:enabled:hover { background: #fff1f1; }
-.danger-button:disabled { cursor: not-allowed; opacity: 0.6; }

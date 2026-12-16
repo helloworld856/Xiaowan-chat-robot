@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {ref} from 'vue';
+import FeedbackIcon from './FeedbackIcon.vue';
 
 defineProps<{id: string; message: string; detail?: string; action?: string; disabled?: boolean}>();
 const emit = defineEmits<{action: []; expand: []}>();
@@ -15,11 +16,7 @@ function toggleDetails() {
     <div :id="id" class="chat-notice" role="status">
         <div class="notice-row">
             <div class="notice-label">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                    stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 12a9 9 0 0 1-9 9 10 10 0 0 1-4.3-1L3 21l1-4.7A9 9 0 0 1 12 3"/>
-                    <path d="M16 4l.9.5M19.5 7l.5.9M10 10v4m4-4v4"/>
-                </svg>
+                <FeedbackIcon kind="warning"/>
                 <button v-if="detail" :id="id + '-toggle'" type="button" class="notice-toggle"
                     :aria-expanded="expanded" :aria-controls="id + '-detail'"
                     :title="expanded ? '收起详情' : '查看详情'" @click="toggleDetails">
@@ -42,7 +39,7 @@ function toggleDetails() {
 .chat-notice {
     margin: 0 auto 1.35rem;
     max-width: 34rem;
-    color: color-mix(in srgb, var(--bot-text) 76%, transparent);
+    color: var(--code-muted);
     font-size: max(0.8125rem, calc(var(--chat-font-size, 1rem) * 0.8));
     line-height: 1.55;
     text-align: center;
@@ -66,7 +63,7 @@ svg { flex: none; }
 button {
     border: 0;
     border-radius: 0.4rem;
-    min-height: 2rem;
+    min-height: 2.5rem;
     background: transparent;
     color: inherit;
     font: inherit;
@@ -89,7 +86,13 @@ button {
 button:focus-visible { outline: 2px solid var(--select-accent); outline-offset: 2px; }
 
 .notice-detail {
-    margin-top: 0.25rem;
+    margin: 0.4rem auto 0;
+    padding: 0.6rem 0.85rem;
+    background: var(--code-bg);
+    border-radius: 9px;
+    text-align: left;
+    max-height: 12rem;
+    overflow: auto;
     font-size: 0.95em;
     white-space: pre-wrap;
 }

@@ -14,7 +14,7 @@ import {useMusicPlayer} from './composables/useMusicPlayer.ts';
 import {useSession} from './composables/useSession.ts';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration, personaAPI} from './ts/api.ts';
 import type {ProfileInfo} from './ts/api.ts';
-import type {ConfirmOptions} from './ts/dialogs.ts';
+import type {ConfirmOptions, FeedbackKind} from './ts/dialogs.ts';
 import type {PersonaInfo} from './ts/global_config.ts';
 import type {Preferences} from './ts/preferences.ts';
 
@@ -44,8 +44,8 @@ const {user, starting, sessionHidden, busy: sessionBusy, loggingOut} = session;
 const isAdmin = computed(() => user.value?.role === 'admin');
 const loading = computed(() => starting.value || (user.value !== null && !ready.value));
 
-function showAlert(message: string) {
-    dialogs.value?.showAlert(message);
+function showAlert(message: string, kind?: FeedbackKind) {
+    dialogs.value?.showAlert(message, kind);
 }
 
 function confirmAction(options: ConfirmOptions) {
@@ -87,7 +87,7 @@ async function initialize() {
                 warnings.push(`${step.name}加载失败，请检查后端、网络或相关配置。`);
             }
         }
-        if (generation === getRequestGeneration() && warnings.length) showAlert(warnings.join('\n'));
+        if (generation === getRequestGeneration() && warnings.length) showAlert(warnings.join('\n'), 'warning');
     } finally {
         if (generation === getRequestGeneration()) ready.value = true;
     }

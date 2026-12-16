@@ -4,7 +4,7 @@ import {
     cancelChatAPI, chatStreamAPI, deleteConversationAPI, getConversationAPI,
     getRequestGeneration, listConversationsAPI, renameConversationAPI
 } from '../ts/api.ts';
-import type {ConfirmOptions} from '../ts/dialogs.ts';
+import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import {inputLimits} from '../ts/global_config.ts';
 import type {ChatStreamEvent, Conversation, Emotion, Part, Turn} from '../ts/global_config.ts';
 import type {MusicPlayerCommand, MusicPlayerState} from '../ts/music.ts';
@@ -30,7 +30,7 @@ export interface ChatTurn {
 interface ChatOptions {
     onLocalCommand?: (body: string) => boolean;
     canSend: () => boolean;
-    showAlert: (message: string) => void;
+    showAlert: ShowAlert;
     confirmAction?: (options: ConfirmOptions) => Promise<string | null>;
     onBusyChange: (busy: boolean) => void;
     onMusicAction?: (command: MusicPlayerCommand) => void;
@@ -266,7 +266,7 @@ export function useChat(options: ChatOptions) {
             if ((error as {status?: number})?.status === 404) {
                 forgetConversation(conversationId);
             }
-            options.showAlert(error instanceof Error ? error.message : '会话详情加载失败');
+            options.showAlert(error instanceof Error ? error.message : '会话详情加载失败', 'error');
             return false;
         } finally {
             if (isCurrent()) loadingConversation.value = false;
@@ -294,7 +294,7 @@ export function useChat(options: ChatOptions) {
             if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) {
                 return false;
             }
-            options.showAlert(error instanceof Error ? error.message : '历史消息加载失败');
+            options.showAlert(error instanceof Error ? error.message : '历史消息加载失败', 'error');
             return false;
         } finally {
             if (isCurrent()) loadingOlderTurns.value = false;
@@ -304,11 +304,11 @@ export function useChat(options: ChatOptions) {
     async function renameConversation(conversationId: number, rawTitle: string): Promise<boolean> {
         const title = rawTitle.trim();
         if (!title) {
-            options.showAlert('会话标题不能为空');
+            options.showAlert('会话标题不能为空', 'validation');
             return false;
         }
         if ([...title].length > maxConversationTitleChars) {
-            options.showAlert(`会话标题最多 ${maxConversationTitleChars} 个字符`);
+            options.showAlert(`会话标题最多 ${maxConversationTitleChars} 个字符`, 'validation');
             return false;
         }
         const existing = conversations.value.find(item => item.id === conversationId);
@@ -325,14 +325,14 @@ export function useChat(options: ChatOptions) {
             if (!isCurrent() || error instanceof AuthRequiredError || error instanceof CancelledRequestError) {
                 return false;
             }
-            options.showAlert(error instanceof Error ? error.message : '重命名会话失败');
+            options.showAlert(error instanceof Error ? error.message : '重命名会话失败', 'error');
             return false;
         }
     }
 
     async function deleteConversation(conversationId: number): Promise<boolean> {
         if (busy.value || deletingConversation.value) {
-            if (busy.value) options.showAlert('请等当前回复完成后再删除会话。');
+            if (busy.value) options.showAlert('请等当前回复完成后再删除会话。', 'warning');
             return false;
         }
         const isCurrent = currentSessionOperation();
@@ -347,7 +347,7 @@ export function useChat(options: ChatOptions) {
             });
             if (confirmed === null || !isCurrent()) return false;
             if (busy.value || deletingConversation.value) {
-                if (busy.value) options.showAlert('请等当前回复完成后再删除会话。');
+                if (busy.value) options.showAlert('请等当前回复完成后再删除会话。', 'warning');
                 return false;
             }
         }
@@ -371,7 +371,7 @@ export function useChat(options: ChatOptions) {
             if ((error as {status?: number})?.status === 404) {
                 remove();
             }
-            options.showAlert(error instanceof Error ? error.message : '删除会话失败');
+            options.showAlert(error instanceof Error ? error.message : '删除会话失败', 'error');
             return false;
         } finally {
             if (isCurrent()) deletingConversation.value = false;
@@ -525,7 +525,7 @@ export function useChat(options: ChatOptions) {
                                 }
                                 options.scrollAfterRender(false);
                                 if (!event.data.saved) {
-                                    options.showAlert('本轮对话未保存，请检查数据库连接。');
+                                    options.showAlert('本轮对话未保存，请检查数据库连接。', 'warning');
                                 }
                                 break;
                             }
@@ -560,7 +560,7 @@ export function useChat(options: ChatOptions) {
                     if ((error as {status?: number}).status === 404 && targetConversationId !== null) {
                         forgetConversation(targetConversationId);
                         restoreCancelledDraft(turn.user);
-                        options.showAlert('该会话不存在或已在其他窗口删除，已切换到新对话并保留输入内容。');
+                        options.showAlert('该会话不存在或已在其他窗口删除，已切换到新对话并保留输入内容。', 'warning');
                     } else {
                         turn.failure = error;
                         options.scrollAfterRender(false);
@@ -606,7 +606,7 @@ export function useChat(options: ChatOptions) {
         const composed = buildQuotedInput(body, quote.value);
         const limit = inputLimits.max_message_chars;
         if (composed.length > limit && [...composed].length > limit) {
-            options.showAlert(quote.value ? `聊天消息（含引用内容）最多 ${limit} 个字符` : `聊天消息最多 ${limit} 个字符`);
+            options.showAlert(quote.value ? `聊天消息（含引用内容）最多 ${limit} 个字符` : `聊天消息最多 ${limit} 个字符`, 'validation');
             return;
         }
 
@@ -636,7 +636,7 @@ export function useChat(options: ChatOptions) {
             if (activeControl !== control || control.state !== 'active' ||
                 error instanceof AuthRequiredError || error instanceof CancelledRequestError) return;
             cancellable.value = true;
-            options.showAlert('停止请求失败，仍在等待回复，请重试。');
+            options.showAlert('停止请求失败，仍在等待回复，请重试。', 'error');
         }
     }
 

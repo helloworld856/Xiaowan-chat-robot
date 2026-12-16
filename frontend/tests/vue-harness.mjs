@@ -11,7 +11,7 @@ export const {nextTick} = vue;
 globalThis.Document ??= class Document {};
 globalThis.ShadowRoot ??= class ShadowRoot {};
 
-export function compileModule(source, imports = {}) {
+export function compileModule(source, imports = {}, file) {
     const {outputText} = ts.transpileModule(source, {
         compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}
     });
@@ -19,6 +19,9 @@ export function compileModule(source, imports = {}) {
     new Function('require', 'exports', outputText)(name => {
         if (name in imports) return imports[name];
         if (name === 'vue') return vue;
+        if (file && name.startsWith('./') && name.endsWith('.vue')) {
+            return compileComponent(new URL(name, file), imports);
+        }
         if (!name.startsWith('.') && !name.startsWith('/')) return nodeRequire(name);
         assert.fail('missing module ' + name);
     }, exports);
@@ -99,7 +102,7 @@ export function compileComponent(file, imports = {}) {
         id: 'component-test', inlineTemplate: true,
         templateOptions: {compilerOptions: {hoistStatic: false}}
     }).content;
-    return compileModule(script, imports);
+    return compileModule(script, imports, file);
 }
 
 export function mountComponent(file, {imports = {}, props = {}} = {}) {

@@ -111,7 +111,7 @@ defineExpose({focus});
         <button id="chat-submit-btn" class="sendbtn" :class="{'is-stop': cancellable}" type="button"
             :disabled="locked && !cancellable" :aria-label="cancellable ? '停止生成' : undefined"
             @click="onPrimaryAction">
-            {{ cancellable ? '停止' : locked ? '......' : '发送' }}
+            {{ cancellable ? '停止' : locked ? '等待中' : '发送' }}
         </button>
     </div>
 </template>

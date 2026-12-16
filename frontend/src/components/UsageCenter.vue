@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import InlineNotice from './InlineNotice.vue';
+import DialogHeader from './DialogHeader.vue';
 import {computed, ref, watch} from 'vue';
 import AdminPanel from './AdminPanel.vue';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration} from '../ts/api.ts';
-import type {ConfirmOptions} from '../ts/dialogs.ts';
+import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import {costLabel, count, modelKey, overviewAPI, summarizeUsage, usageAPI} from '../ts/usage.ts';
 import type {Overview, UsageReport} from '../ts/usage.ts';
 
 const props = defineProps<{
     isAdmin: boolean;
-    showAlert: (message: string) => void;
+    showAlert: ShowAlert;
     confirmAction: (options: ConfirmOptions) => Promise<string | null>;
 }>();
 
@@ -120,19 +122,15 @@ defineExpose({open, reset});
 </script>
 
 <template>
-    <dialog id="usage-center" ref="dialog" aria-labelledby="usage-title" :aria-busy="loading || saving"
+    <dialog id="usage-center" ref="dialog" class="app-dialog" aria-labelledby="usage-title" :aria-busy="loading || saving"
         @cancel.prevent="!saving && reset()">
-        <header class="uc-heading">
-            <h2 id="usage-title">{{ tab === 'usage' ? '用量统计' : '管理员控制台' }}</h2>
-            <button id="usage-refresh" class="uc-icon" type="button" aria-label="刷新" title="刷新"
+        <DialogHeader title-id="usage-title" :title="tab === 'usage' ? '用量统计' : '管理员控制台'"
+            close-id="usage-close" :disabled="saving" autofocus @close="reset">
+            <button id="usage-refresh" class="dialog-icon" type="button" aria-label="刷新" title="刷新"
                 :disabled="loading || saving" @click="load(true)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>
             </button>
-            <button id="usage-close" class="uc-icon" type="button" aria-label="关闭" title="关闭"
-                :disabled="saving" @click="reset">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
-            </button>
-        </header>
+        </DialogHeader>
 
         <div class="uc-body">
             <div v-if="tab === 'usage'" class="uc-filters">
@@ -157,9 +155,9 @@ defineExpose({open, reset});
             </div>
 
             <p v-if="loading" class="uc-empty" role="status">正在读取…</p>
-            <div v-else-if="loadError" class="uc-empty" role="alert">
-                {{ loadError }} <button type="button" class="uc-link" @click="load(true)">重试</button>
-            </div>
+            <InlineNotice v-else-if="loadError" kind="error">
+                {{ loadError }} <button type="button" class="ui-link" @click="load(true)">重试</button>
+            </InlineNotice>
             <AdminPanel v-else-if="tab === 'admin' && isAdmin && overview" :overview="overview"
                 :show-alert="showAlert" :confirm-action="confirmAction" @saving="saving = $event" />
             <template v-else-if="report && summary && totals">

@@ -2,13 +2,14 @@
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import ChatComposer from './ChatComposer.vue';
 import ChatMessagePart from './ChatMessagePart.vue';
+import MessageActions from './MessageActions.vue';
 import ChatNotice from './ChatNotice.vue';
 import AssistantAvatar from './AssistantAvatar.vue';
 import {useChat, type ChatTurn} from '../composables/useChat.ts';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import type {ProfileInfo} from '../ts/api.ts';
 import {formatChatTimestamp, inferReplyEmotion, parseQuotedMessage, shouldShowTimeDivider} from '../ts/chat_format.ts';
-import type {ConfirmOptions} from '../ts/dialogs.ts';
+import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import type {Conversation, PersonaInfo} from '../ts/global_config.ts';
 import type {Preferences} from '../ts/preferences.ts';
 
@@ -20,21 +21,32 @@ const props = defineProps<{
     profile: ProfileInfo | null;
     persona: PersonaInfo | null;
     clearingHistory: boolean;
-    showAlert: (message: string) => void;
+    showAlert: ShowAlert;
     confirmAction?: (options: ConfirmOptions) => Promise<string | null>;
 }>();
 const emit = defineEmits<{'busy-change': [busy: boolean]}>();
 
-function isNarrowViewport(): boolean {
-    if (typeof globalThis.matchMedia !== 'function') return false;
-    return globalThis.matchMedia('(max-width: 900px)').matches;
+const viewport = globalThis.matchMedia?.('(max-width: 900px)');
+const narrow = ref(viewport?.matches ?? false);
+const desktopSidebar = ref(true);
+const mobileDrawerOpen = ref(false);
+const sidebarOpen = computed({
+    get: () => narrow.value ? mobileDrawerOpen.value : desktopSidebar.value,
+    set(open: boolean) {
+        if (narrow.value) mobileDrawerOpen.value = open;
+        else desktopSidebar.value = open;
+    },
+});
+
+function viewportChanged(event: MediaQueryListEvent) {
+    narrow.value = event.matches;
+    mobileDrawerOpen.value = false;
 }
 
 const chatBox = ref<HTMLDivElement | null>(null);
 const composerDock = ref<HTMLDivElement | null>(null);
 const composer = ref<InstanceType<typeof ChatComposer> | null>(null);
 const sidebarToggle = ref<HTMLButtonElement | null>(null);
-const sidebarOpen = ref(!isNarrowViewport());
 const search = ref('');
 const editingId = ref<number | null>(null);
 const editingTitle = ref('');
@@ -56,7 +68,7 @@ const musicPlayer = useMusicPlayer();
 const chatState = useChat({
     onLocalCommand: text => props.handleCommand?.(text) ?? false,
     canSend: () => props.ready && !props.clearingHistory,
-    showAlert: message => props.showAlert(message),
+    showAlert: (message, kind) => props.showAlert(message, kind),
     confirmAction: options => props.confirmAction ? props.confirmAction(options) : Promise.resolve(''),
     onBusyChange: value => emit('busy-change', value),
     onMusicAction: command => musicPlayer.applyMusicAction(command),
@@ -97,9 +109,6 @@ watch(currentConversationId, (id, previous) => {
 }, {flush: 'sync'});
 
 const locked = computed(() =>
-    busy.value || loadingConversation.value || deletingConversation.value || !props.ready || props.clearingHistory
-);
-const navLocked = computed(() =>
     busy.value || loadingConversation.value || deletingConversation.value || !props.ready || props.clearingHistory
 );
 const userAvatar = computed(() => props.profile?.avatar_url || props.persona?.USER_AVATAR || undefined);
@@ -246,7 +255,7 @@ async function writeClipboard(text: string): Promise<boolean> {
         }
     }
     if (!copied) {
-        props.showAlert('复制失败，请手动选中文字复制。');
+        props.showAlert('复制失败，请手动选中文字复制。', 'error');
     }
     return copied;
 }
@@ -319,34 +328,41 @@ function onAssistantCardClick(event: MouseEvent, cardId: string) {
     toggleBubbleActions(cardId);
 }
 
-function maybeCollapseMobileSidebar() {
-    if (isNarrowViewport()) sidebarOpen.value = false;
+function toggleSidebar() {
+    activeBubble.value = '';
+    sidebarOpen.value = !sidebarOpen.value;
+}
+
+function closeMobileDrawer() {
+    if (!mobileDrawerOpen.value) return;
+    mobileDrawerOpen.value = false;
+    sidebarToggle.value?.focus({preventScroll: true});
 }
 
 function handleNewConversation() {
-    if (navLocked.value) return;
+    if (locked.value) return;
     cancelRename();
     if (startNewConversation()) {
         resetViewTransient();
-        maybeCollapseMobileSidebar();
+        closeMobileDrawer();
         void nextTick(() => composer.value?.focus?.());
     }
 }
 
 async function handleSelectConversation(conversationId: number) {
-    if (navLocked.value) return;
+    if (locked.value) return;
     cancelRename();
     const switched = await selectConversation(conversationId);
     if (switched) {
         activeBubble.value = '';
         clearCopiedState();
         clearCodeCopyTimers();
-        maybeCollapseMobileSidebar();
+        closeMobileDrawer();
     }
 }
 
 function beginRename(conversation: Conversation) {
-    if (navLocked.value) return;
+    if (locked.value) return;
     editingId.value = conversation.id;
     editingTitle.value = conversation.title;
     void nextTick(() => {
@@ -399,7 +415,7 @@ function isAwaitingPostToolReply(turnId: string, parts: readonly {type: string; 
 }
 
 async function handleDeleteConversation(conversationId: number) {
-    if (navLocked.value) return;
+    if (locked.value) return;
     if (editingId.value === conversationId) cancelRename();
     await deleteConversation(conversationId);
 }
@@ -415,10 +431,7 @@ function onEscape(event: KeyboardEvent) {
         activeBubble.value = '';
         return;
     }
-    if (sidebarOpen.value && isNarrowViewport()) {
-        sidebarOpen.value = false;
-        sidebarToggle.value?.focus({preventScroll: true});
-    }
+    closeMobileDrawer();
 }
 
 function resetViewTransient() {
@@ -442,12 +455,14 @@ function reset() {
     cancelRename();
     search.value = '';
     resetViewTransient();
-    sidebarOpen.value = !isNarrowViewport();
+    desktopSidebar.value = true;
+    mobileDrawerOpen.value = false;
     // 重建输入框，丢弃尚未写入草稿的输入法文本。
     composerRevision.value++;
 }
 
 onMounted(() => {
+    viewport?.addEventListener?.('change', viewportChanged);
     window.addEventListener('keydown', onEscape);
     const box = chatBox.value;
     const dock = composerDock.value;
@@ -468,6 +483,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    viewport?.removeEventListener?.('change', viewportChanged);
     window.removeEventListener('keydown', onEscape);
     observer?.disconnect();
     reset();
@@ -483,21 +499,21 @@ defineExpose({loadConversations, clearHistory, reset});
                 type="button" :title="sidebarOpen ? '收起会话列表' : '展开会话列表'"
                 :aria-label="sidebarOpen ? '收起会话列表' : '展开会话列表'"
                 :aria-expanded="sidebarOpen" aria-controls="conversation-sidebar"
-                @click="sidebarOpen = !sidebarOpen">
+                @click="toggleSidebar">
                 <svg class="arrow" viewBox="0 0 512 512" aria-hidden="true">
                     <path d="M233.4 105.4c12.5-12.5 32.8-12.5 45.3 0l192 192c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L256 173.3 86.6 342.6c-12.5 12.5-32.8 12.5-45.3 0s-12.5-32.8 0-45.3l192-192z"></path>
                 </svg>
             </button>
-            <div v-if="sidebarOpen" class="sidebar-backdrop" aria-hidden="true" @click="sidebarOpen = false"></div>
+            <div v-if="sidebarOpen" class="sidebar-backdrop" aria-hidden="true" @click="closeMobileDrawer"></div>
             <aside id="conversation-sidebar" class="sidebar" aria-label="会话列表" :inert="!sidebarOpen">
                 <div class="conv-sidebar-layout">
                     <div class="conv-sidebar-top">
-                        <button id="new-conversation-btn" type="button" class="new-conv-btn"
-                            :disabled="navLocked" @click="handleNewConversation">
+                        <button id="new-conversation-btn" type="button" class="new-conv-btn ui-button ui-primary"
+                            :disabled="locked" @click="handleNewConversation">
                             <span class="new-conv-plus" aria-hidden="true">+</span>
                             <span>新建对话</span>
                         </button>
-                        <input :key="viewRevision" id="conversation-search" v-model="search" type="search"
+                        <input :key="viewRevision" id="conversation-search" class="ui-field" v-model="search" type="search"
                             aria-label="搜索会话标题" placeholder="搜索会话标题…" autocomplete="off">
                     </div>
                     <div id="conversation-list" class="conv-list" role="list">
@@ -522,7 +538,7 @@ defineExpose({loadConversations, clearHistory, reset});
                             </div>
                             <template v-else>
                                 <button :id="`conv-select-${conv.id}`" type="button" class="conv-select-btn"
-                                    :disabled="navLocked"
+                                    :disabled="locked"
                                     :aria-current="currentConversationId === conv.id ? 'true' : undefined"
                                     :title="conv.title"
                                     @click="handleSelectConversation(conv.id)">
@@ -530,11 +546,11 @@ defineExpose({loadConversations, clearHistory, reset});
                                 </button>
                                 <div class="conv-actions">
                                     <button :id="`conv-rename-btn-${conv.id}`" type="button" class="conv-action-btn"
-                                        :disabled="navLocked" title="重命名" aria-label="重命名会话"
+                                        :disabled="locked" title="重命名" aria-label="重命名会话"
                                         @click.stop="beginRename(conv)">重命名</button>
                                     <button :id="`conv-delete-btn-${conv.id}`" type="button"
                                         class="conv-action-btn conv-action-danger"
-                                        :disabled="navLocked" title="删除" aria-label="删除会话"
+                                        :disabled="locked" title="删除" aria-label="删除会话"
                                         @click.stop="handleDeleteConversation(conv.id)">删除</button>
                                 </div>
                             </template>
@@ -544,7 +560,7 @@ defineExpose({loadConversations, clearHistory, reset});
             </aside>
         </div>
 
-        <main class="chat-layout" aria-label="Agent 工作台">
+        <main class="chat-layout" :inert="mobileDrawerOpen" aria-label="聊天">
             <div id="chat-container">
                 <div id="chatBox" ref="chatBox" @scroll.passive="handleChatScroll" @wheel.passive="stopAutoScroll"
                     @pointerdown="stopAutoScroll" @keydown="stopAutoScroll" @click="onChatBoxClick">
@@ -579,14 +595,10 @@ defineExpose({loadConversations, clearHistory, reset});
                                     </div>
                                     <span>{{ parsedUser.body }}</span>
                                 </div>
-                                <div class="bubble-actions user-bubble-actions" role="toolbar" aria-label="消息操作">
-                                    <button type="button" class="bubble-action-btn"
-                                        @click.stop="copyBubbleText(userBubbleId(turn.id), parsedUser.body)">
-                                        {{ copiedBubble === userBubbleId(turn.id) ? '已复制' : '复制' }}
-                                    </button>
-                                    <button type="button" class="bubble-action-btn" :disabled="locked"
-                                        @click.stop="quoteBubble(userName, parsedUser.body)">引用</button>
-                                </div>
+                                <MessageActions :bubble-id="userBubbleId(turn.id)" label="消息操作"
+                                    :copied="copiedBubble === userBubbleId(turn.id)" :locked="locked"
+                                    @copy="copyBubbleText(userBubbleId(turn.id), parsedUser.body)"
+                                    @quote="quoteBubble(userName, parsedUser.body)"/>
                             </div>
                             <div class="user_avatar" :title="userName"><img :src="userAvatar" alt="你的头像"></div>
                         </div>
@@ -612,16 +624,10 @@ defineExpose({loadConversations, clearHistory, reset});
                                             <span class="typing-dot"></span>
                                         </div>
                                     </div>
-                                    <div v-if="turn.answer" class="bubble-actions assistant-bubble-actions"
-                                        role="toolbar" aria-label="回复操作">
-                                        <button :id="`${replyCardId(turn.id)}-copy`" type="button" class="bubble-action-btn"
-                                            @click.stop="copyBubbleText(replyCardId(turn.id), turn.answer)">
-                                            {{ copiedBubble === replyCardId(turn.id) ? '已复制' : '复制' }}
-                                        </button>
-                                        <button :id="`${replyCardId(turn.id)}-quote`" type="button" class="bubble-action-btn"
-                                            :disabled="locked"
-                                            @click.stop="quoteBubble(botName, turn.answer)">引用</button>
-                                    </div>
+                                    <MessageActions v-if="turn.answer" :bubble-id="replyCardId(turn.id)" label="回复操作"
+                                        :copied="copiedBubble === replyCardId(turn.id)" :locked="locked"
+                                        @copy="copyBubbleText(replyCardId(turn.id), turn.answer)"
+                                        @quote="quoteBubble(botName, turn.answer)"/>
                                 </div>
                             </div>
                         </div>

@@ -1,7 +1,7 @@
 import {computed, onBeforeUnmount, onMounted, ref, shallowRef} from 'vue';
 import {AuthRequiredError, invalidateRequests, loginAPI, logoutAPI, registerAPI, sessionAPI} from '../ts/api.ts';
 import type {AuthUser} from '../ts/api.ts';
-import type {ConfirmOptions} from '../ts/dialogs.ts';
+import type {ConfirmOptions, FeedbackKind, ShowAlert} from '../ts/dialogs.ts';
 import {inputLimits} from '../ts/global_config.ts';
 
 const authChangeKey = 'xiaowan.auth-changed';
@@ -11,7 +11,7 @@ const expiredMessage = '登录已过期，请重新登录';
 interface SessionOptions {
     onAuthenticated: (user: AuthUser) => Promise<void>;
     onSignedOut: () => void;
-    showAlert: (message: string) => void;
+    showAlert: ShowAlert;
     confirmAction: (options: ConfirmOptions) => Promise<string | null>;
 }
 
@@ -61,7 +61,7 @@ export function useSession({onAuthenticated, onSignedOut, showAlert, confirmActi
         return true;
     }
 
-    function signedOut(message = '') {
+    function signedOut(message = '', kind: FeedbackKind = 'warning') {
         authRevision++;
         invalidateRequests();
         user.value = null;
@@ -69,7 +69,7 @@ export function useSession({onAuthenticated, onSignedOut, showAlert, confirmActi
         showRegistration(false);
         registerUsername.value = '';
         onSignedOut();
-        if (message) showAlert(message);
+        if (message) showAlert(message, kind);
     }
 
     async function signedIn(account: AuthUser) {
@@ -83,7 +83,7 @@ export function useSession({onAuthenticated, onSignedOut, showAlert, confirmActi
         if (starting.value || user.value || busy.value) return;
         const name = username.value.trim();
         if (!name || !password.value) {
-            showAlert(name ? '请输入密码' : '请输入用户名');
+            showAlert(name ? '请输入密码' : '请输入用户名', 'validation');
             return;
         }
         const revision = authRevision;
@@ -97,7 +97,7 @@ export function useSession({onAuthenticated, onSignedOut, showAlert, confirmActi
             else signedOut(authChangeMessage);
         } catch (reason) {
             if (!disposed && revision === authRevision) {
-                showAlert(reason instanceof Error ? reason.message : '登录失败，请重试');
+                showAlert(reason instanceof Error ? reason.message : '登录失败，请重试', 'error');
             }
         } finally {
             pending.value = null;
@@ -109,25 +109,25 @@ export function useSession({onAuthenticated, onSignedOut, showAlert, confirmActi
         if (starting.value || user.value || !registrationOpen.value || busy.value) return;
         const chosenUsername = registerUsername.value.trim();
         if (!chosenUsername) {
-            showAlert('请输入用户名');
+            showAlert('请输入用户名', 'validation');
             return 'username';
         }
         if (!/^[A-Za-z0-9_]{3,32}$/.test(chosenUsername)) {
-            showAlert('用户名须为 3–32 位英文字母、数字或下划线');
+            showAlert('用户名须为 3–32 位英文字母、数字或下划线', 'validation');
             return 'username';
         }
         if (chosenUsername.toLowerCase() === 'admin') {
-            showAlert('admin 是保留用户名');
+            showAlert('admin 是保留用户名', 'validation');
             return 'username';
         }
         const length = [...registerPassword.value].length;
         const {password_min_length: min, password_max_length: max} = inputLimits;
         if (length < min || length > max) {
-            showAlert(`密码须为 ${min}–${max} 个字符`);
+            showAlert(`密码须为 ${min}–${max} 个字符`, 'validation');
             return 'password';
         }
         if (registerPassword.value !== registerConfirmation.value) {
-            showAlert('两次输入的密码不一致');
+            showAlert('两次输入的密码不一致', 'validation');
             return 'confirmation';
         }
         const revision = authRevision;
@@ -138,11 +138,11 @@ export function useSession({onAuthenticated, onSignedOut, showAlert, confirmActi
             showRegistration(false);
             registerUsername.value = '';
             username.value = account.username;
-            showAlert('注册成功，请登录');
+            showAlert('注册成功，请登录', 'success');
             return 'registered';
         } catch (reason) {
             if (!disposed && revision === authRevision) {
-                showAlert(reason instanceof Error ? reason.message : '注册失败，请重试');
+                showAlert(reason instanceof Error ? reason.message : '注册失败，请重试', 'error');
             }
         } finally {
             pending.value = null;
@@ -172,7 +172,7 @@ export function useSession({onAuthenticated, onSignedOut, showAlert, confirmActi
         } catch (reason) {
             if (disposed || revision !== authRevision) return;
             if (reason instanceof AuthRequiredError) signedOut(expiredMessage);
-            else showAlert(reason instanceof Error ? reason.message : '退出失败，请重试');
+            else showAlert(reason instanceof Error ? reason.message : '退出失败，请重试', 'error');
         } finally {
             pending.value = null;
         }
@@ -221,13 +221,13 @@ export function useSession({onAuthenticated, onSignedOut, showAlert, confirmActi
 
     function onPasswordChanged() {
         notifyOtherTabs();
-        signedOut('密码已修改，请使用新密码登录');
+        signedOut('密码已修改，请使用新密码登录', 'success');
     }
 
     function onAccountDeleted() {
         notifyOtherTabs();
         username.value = '';
-        signedOut('账户已注销');
+        signedOut('账户已注销', 'success');
     }
 
     async function initializeSession() {

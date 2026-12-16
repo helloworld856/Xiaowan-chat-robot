@@ -1,13 +1,14 @@
 <script setup lang="ts">
+import InlineNotice from './InlineNotice.vue';
 import {computed, nextTick, onBeforeUnmount, ref} from 'vue';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration} from '../ts/api.ts';
-import type {ConfirmOptions} from '../ts/dialogs.ts';
+import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import {amount, count, modelKey, updateAccountAPI, updatePriceAPI} from '../ts/usage.ts';
 import type {Account, Overview, Price} from '../ts/usage.ts';
 
 const props = defineProps<{
     overview: Overview;
-    showAlert: (message: string) => void;
+    showAlert: ShowAlert;
     confirmAction: (options: ConfirmOptions) => Promise<string | null>;
 }>();
 const emit = defineEmits<{saving: [value: boolean]}>();
@@ -71,7 +72,7 @@ async function save(action: () => Promise<string>, confirmation?: ConfirmOptions
         notice.value = message;
     } catch (error) {
         if (current() && !(error instanceof AuthRequiredError || error instanceof CancelledRequestError)) {
-            props.showAlert(error instanceof Error ? error.message : '保存失败，请重试');
+            props.showAlert(error instanceof Error ? error.message : '保存失败，请重试', 'error');
         }
     } finally {
         if (current()) {
@@ -100,7 +101,7 @@ function saveLimit(account: Account) {
     const value = limit.value.trim();
     const daily_limit = value ? Number(value) : null;
     if (daily_limit !== null && (!/^\d+$/.test(value) || daily_limit < 1 || daily_limit > 1_000_000_000)) {
-        props.showAlert('每日额度须为 1 至 1,000,000,000 的整数。留空表示不限。');
+        props.showAlert('每日额度须为 1 至 1,000,000,000 的整数。留空表示不限。', 'validation');
         return;
     }
     return save(async () => {
@@ -115,7 +116,7 @@ function savePrice(price: Price, clear = false) {
     const output = outputPrice.value.trim();
     const valid = (value: string) => /^(?:\d+|\d*\.\d{1,6})$/.test(value) && Number(value) <= 1_000_000;
     if (!clear && (!valid(input) || !valid(output))) {
-        props.showAlert('请填写输入和输出单价，范围为 0 至 1,000,000 元，最多 6 位小数。');
+        props.showAlert('请填写输入和输出单价，范围为 0 至 1,000,000 元，最多 6 位小数。', 'validation');
         return;
     }
     const name = price.provider + ' · ' + price.model;
@@ -152,7 +153,7 @@ function savePrice(price: Price, clear = false) {
             :placeholder="pricing ? '搜索厂商或模型' : '搜索账号'" :aria-label="pricing ? '搜索厂商或模型' : '搜索账号'"
             @input="editing = null; notice = ''">
     </div>
-    <p v-if="notice" class="uc-success" role="status">{{ notice }}</p>
+    <InlineNotice v-if="notice" kind="success">{{ notice }}</InlineNotice>
     <template v-if="!pricing">
         <p class="uc-muted">输入和输出 Token 合并计算，北京时间 0 点重置。达到额度后暂停后续调用，已开始的调用可能超出额度。</p>
         <ul id="admin-accounts" class="uc-list" aria-label="账号列表">
@@ -183,7 +184,7 @@ function savePrice(price: Price, clear = false) {
                     </label>
                     <div class="uc-actions">
                         <button type="button" :disabled="busy" @click="editing = null">取消</button>
-                        <button type="submit" class="uc-primary" :disabled="busy">保存</button>
+                        <button type="submit" class="ui-button ui-primary" :disabled="busy">保存</button>
                     </div>
                 </form>
             </li>
@@ -216,7 +217,7 @@ function savePrice(price: Price, clear = false) {
                         <button v-if="price.input_price !== null" id="admin-price-clear" type="button"
                             class="uc-link uc-danger" :disabled="busy" @click="savePrice(price, true)">取消定价</button>
                         <button type="button" :disabled="busy" @click="editing = null">取消</button>
-                        <button type="submit" class="uc-primary" :disabled="busy">保存</button>
+                        <button type="submit" class="ui-button ui-primary" :disabled="busy">保存</button>
                     </div>
                 </form>
             </li>

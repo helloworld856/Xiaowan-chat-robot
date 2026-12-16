@@ -87,19 +87,19 @@ defineExpose({restoreFocus});
             <div class="login-fields">
                 <div class="login-field">
                     <label for="login-username">用户名</label>
-                    <input id="login-username" ref="loginUsernameInput" v-model="username" v-memo="[username]" name="username" type="text"
+                    <input class="ui-field" id="login-username" ref="loginUsernameInput" v-model="username" v-memo="[username]" name="username" type="text"
                            autocomplete="username" maxlength="64" required>
                 </div>
                 <div class="login-field">
                     <label for="login-password">密码</label>
-                    <input id="login-password" ref="loginPasswordInput" v-model="password" v-memo="[password]" name="password" type="password"
+                    <input class="ui-field" id="login-password" ref="loginPasswordInput" v-model="password" v-memo="[password]" name="password" type="password"
                            autocomplete="current-password" maxlength="512" required>
                 </div>
             </div>
-            <button id="login-submit" class="login-primary" type="submit" :disabled="busy">
+            <button id="login-submit" class="login-primary ui-button ui-primary" type="submit" :disabled="busy">
                 {{ loggingIn ? '登录中…' : loggingOut ? '正在退出…' : '登录' }}
             </button>
-            <button id="open-register" class="login-switch" type="button" :disabled="busy" @click="changeForm(true)">
+            <button id="open-register" class="login-switch ui-link" type="button" :disabled="busy" @click="changeForm(true)">
                 注册账号
             </button>
         </form>
@@ -108,24 +108,24 @@ defineExpose({restoreFocus});
             <div class="login-fields">
                 <div class="login-field">
                     <label for="register-username">用户名</label>
-                    <input id="register-username" ref="registerUsernameInput" v-model="registerUsername" v-memo="[registerUsername]" name="username"
+                    <input class="ui-field" id="register-username" ref="registerUsernameInput" v-model="registerUsername" v-memo="[registerUsername]" name="username"
                            type="text" autocomplete="username" maxlength="32" required>
                 </div>
                 <div class="login-field">
                     <label for="register-password">密码</label>
-                    <input id="register-password" ref="registerPasswordInput" v-model="registerPassword" v-memo="[registerPassword]" name="password"
+                    <input class="ui-field" id="register-password" ref="registerPasswordInput" v-model="registerPassword" v-memo="[registerPassword]" name="password"
                            type="password" autocomplete="new-password" required>
                 </div>
                 <div class="login-field">
                     <label for="register-confirm-password">确认密码</label>
-                    <input id="register-confirm-password" ref="registerConfirmationInput" v-model="registerConfirmation" v-memo="[registerConfirmation]"
+                    <input class="ui-field" id="register-confirm-password" ref="registerConfirmationInput" v-model="registerConfirmation" v-memo="[registerConfirmation]"
                            name="confirm_password" type="password" autocomplete="new-password" required>
                 </div>
             </div>
-            <button id="register-submit" class="login-primary" type="submit" :disabled="busy">
+            <button id="register-submit" class="login-primary ui-button ui-primary" type="submit" :disabled="busy">
                 {{ registering ? '注册中…' : '注册' }}
             </button>
-            <button id="open-login" class="login-switch" type="button" :disabled="busy" @click="changeForm(false)">
+            <button id="open-login" class="login-switch ui-link" type="button" :disabled="busy" @click="changeForm(false)">
                 返回登录
             </button>
         </form>

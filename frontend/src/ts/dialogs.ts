@@ -1,3 +1,6 @@
+export type FeedbackKind = 'info' | 'success' | 'validation' | 'warning' | 'error';
+export type ShowAlert = (message: string, kind?: FeedbackKind) => void;
+
 export interface ConfirmOptions {
     title: string;
     description: string;
