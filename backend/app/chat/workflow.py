@@ -31,7 +31,7 @@ from app.tools.music_tool import (
     is_random_play,
     parse_music_payload,
 )
-from app.tools.registry import CHAT_TOOLS
+from app.tools.registry import CHAT_TOOLS, is_builtin_tool
 
 
 DEFAULT_COMPRESSION_TOKENS = ChatConfig().history_compression_tokens
@@ -244,7 +244,8 @@ def run_agent_turn(
     system_prompt = messages[0].content
     enabled = None
     available_tools = CHAT_TOOLS if tools is None else tools
-    tool_map = {tool.name: tool for tool in available_tools}
+    all_tool_map = {tool.name: tool for tool in available_tools}
+    tool_map = dict(all_tool_map)
 
     parts: list[dict] = []
     answer_chunks: list[str] = []
@@ -317,7 +318,7 @@ def run_agent_turn(
         latest = current_enabled()
         if latest != enabled:
             enabled = latest
-            selected = [tool for tool in available_tools if enabled is None or tool.name in enabled]
+            selected = [tool for tool in available_tools if is_builtin_tool(tool) or enabled is None or tool.name in enabled]
             tool_map = {tool.name: tool for tool in selected}
             base = getattr(agents[1], 'bound', agents[1])
             agent_model = base.bind_tools(selected) if selected and hasattr(base, 'bind_tools') else base
@@ -370,7 +371,7 @@ def run_agent_turn(
         # 避免双重触发播放器控制并破坏纯音乐卡片直出早退。
         has_immediate_music_play = any(
             name in tool_map and args_valid and (
-                (name == 'play_music' and not bool(args.get('append')))
+                name == 'play_music'
                 or (name == 'create_playlist' and args.get('autoplay', True) is not False)
             )
             for _, name, args, args_valid in parsed_valid_calls
@@ -440,7 +441,7 @@ def run_agent_turn(
                 raw_output = parse_error
             else:
                 tool = tool_map.get(tool_name)
-                if enabled is not None and tool_name not in enabled:
+                if enabled is not None and tool_name not in enabled and not is_builtin_tool(all_tool_map.get(tool_name)):
                     status = 'error'
                     raw_output = f'工具已停用，请勿再次调用 {tool_name}'
                 elif tool is None:

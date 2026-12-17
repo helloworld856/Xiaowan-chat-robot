@@ -23,10 +23,6 @@ const icons: Record<string, string> = {
     get_current_time: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
     get_weather: 'M6 19a4 4 0 1 1 0-8 6 6 0 0 1 11.7 1A3.5 3.5 0 0 1 18 19ZM15 6a4 4 0 0 1 6 4',
     calculate: 'M6 3h12q1 0 1 1v16q0 1-1 1H6q-1 0-1-1V4q0-1 1-1ZM8 7h8M8 12h.3M12 12h.3M16 12h.3M8 16.5h.3M12 16.5h.3M16 16.5h.3',
-    search_music: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6',
-    play_music: 'M9 17V6l11-2v11M9 17a3 2.5 0 1 1-6 0 3 2.5 0 1 1 6 0ZM20 15a3 2.5 0 1 1-6 0 3 2.5 0 1 1 6 0Z',
-    create_playlist: 'M3 5h16M3 11h10M3 17h7M17 13v8M13 17h8',
-    control_player: 'M5 5l10 7-10 7ZM19 5v14',
 };
 
 function reset() {

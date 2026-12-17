@@ -74,13 +74,12 @@ test('parseMusicToolPayload parses local tracks and filters unsafe URLs', () => 
     assert.equal(formatDurationSeconds(65), '1:05');
 });
 
-test('inline music player handles playlist, controls, loop and reset', () => {
+test('inline music player handles playlist, controls, auto-advance and reset', () => {
     const audio = createFakeAudio();
     const player = createMusicPlayer(() => audio);
 
     const t1 = makeTrack('1111111111111111', '晴天');
     const t2 = makeTrack('2222222222222222', '稻香');
-    const t3 = makeTrack('3333333333333333', '夜曲');
 
     player.applyMusicAction({
         action: 'load_playlist',
@@ -92,9 +91,6 @@ test('inline music player handles playlist, controls, loop and reset', () => {
     assert.equal(player.currentTrack.value?.id, t1.id);
     assert.equal(player.playing.value, true);
 
-    player.applyMusicAction({action: 'enqueue', track: t3});
-    assert.deepEqual(player.queue.value.map(t => t.id), [t1.id, t2.id, t3.id]);
-
     player.applyMusicAction({action: 'next'});
     assert.equal(player.currentTrack.value?.id, t2.id);
 
@@ -104,14 +100,12 @@ test('inline music player handles playlist, controls, loop and reset', () => {
     player.applyMusicAction({action: 'resume'});
     assert.equal(player.playing.value, true);
 
-    // 单曲循环下播完自动重播当前曲目
-    player.cycleMode();
-    assert.equal(player.mode.value, 'single');
+    // 歌单播放完最后一首后循环回到第一首
     audio.emit('ended');
-    assert.equal(player.currentTrack.value?.id, t2.id);
+    assert.equal(player.currentTrack.value?.id, t1.id);
     assert.equal(player.playing.value, true);
 
-    // 登出重置清空队列
+    // 登出重置关闭播放器
     player.reset();
     assert.equal(player.queue.value.length, 0);
     assert.equal(player.currentTrack.value, null);
@@ -131,14 +125,12 @@ test('music player surfaces friendly notice when browser blocks autoplay', async
     assert.match(player.notice.value, /自动播放/);
 });
 
-test('chat navigates queued tracks, while consecutive single-track switches stay single', () => {
+test('chat navigates playlist tracks, while consecutive single-track switches stay single', () => {
     const player = createMusicPlayer(() => createFakeAudio());
     const a = makeTrack('1111111111111111', '晴天');
     const b = makeTrack('2222222222222222', '稻香');
     const c = makeTrack('3333333333333333', '夜曲');
-    player.applyMusicAction({action: 'play_track', track: a});
-    player.applyMusicAction({action: 'enqueue', track: b});
-    player.applyMusicAction({action: 'enqueue', track: b});
+    player.applyMusicAction({action: 'load_playlist', tracks: [a, b]});
     assert.deepEqual(player.queue.value.map(t => t.id), [a.id, b.id]);
     player.applyMusicAction({action: 'next'});
     assert.equal(player.currentTrack.value.id, b.id);
@@ -188,7 +180,7 @@ function mountCenter(t, requestJSON = () => assert.fail('unexpected request'), c
     return {center, player, audio, imports, payload, alerts};
 }
 
-test('mini player follows the shared audio after the last music card unmounts', async t => {
+test('mini player follows the shared audio without playback queue controls', async t => {
     const {center, player, audio, imports, payload} = mountCenter(t);
     const card = mountComponent(new URL('../src/components/MusicCard.vue', import.meta.url), {imports, props: {payload}});
     player.applyMusicAction({action: 'load_playlist', tracks: payload.tracks});
@@ -196,6 +188,7 @@ test('mini player follows the shared audio after the last music card unmounts', 
     audio.emit('loadedmetadata');
     await nextTick();
     assert.match(center.element('music-mini').text, /晴天/);
+    assert.throws(() => center.element('music-queue'));
     center.act('music-toggle');
     assert.equal(audio.paused, true);
     center.act('music-next');
@@ -205,38 +198,21 @@ test('mini player follows the shared audio after the last music card unmounts', 
     assert.equal(audio.currentTime, 17);
     center.act('music-prev');
     assert.equal(player.currentTrack.value.title, '晴天');
-    center.act('music-queue');
+    center.act('music-dismiss');
     await nextTick();
-    center.act('music-mode');
-    assert.equal(player.mode.value, 'single');
-    center.act('music-remove-0');
-    assert.equal(player.currentTrack.value.title, '稻香');
-    center.session.reset();
-    player.reset();
-    assert.equal(center.element('music-dialog').open, false);
+    assert.equal(Boolean(center.element('music-dialog').open), false);
     assert.equal(audio.paused, true);
     assert.equal(player.getMusicState().queue_size, 0);
-    assert.equal(player.mode.value, 'list');
 });
 
-test('queue edits preserve unrelated playback and discard late audio events after an account switch', () => {
+test('player discards late audio events after an account switch', () => {
     const oldAudio = createFakeAudio();
     const nextAudio = createFakeAudio();
     const sources = [oldAudio, nextAudio];
     const player = createMusicPlayer(() => sources.shift());
     const a = makeTrack('1111111111111111', '晴天');
     const b = makeTrack('2222222222222222', '稻香');
-    const c = makeTrack('3333333333333333', '夜曲');
-    player.applyMusicAction({action: 'load_playlist', tracks: [a, b, c]});
-    player.next();
-    player.seek(15);
-    player.removeFromQueue(0);
-    assert.equal(player.currentTrack.value.id, b.id);
-    assert.equal(player.currentTime.value, 15);
-    player.pause();
-    player.removeFromQueue(0);
-    assert.equal(player.currentTrack.value.id, c.id);
-    assert.equal(player.playing.value, false);
+    player.applyMusicAction({action: 'load_playlist', tracks: [a, b]});
     player.reset();
     player.applyMusicAction({action: 'load_playlist', tracks: [a, b]});
     oldAudio.emit('ended');
@@ -246,7 +222,7 @@ test('queue edits preserve unrelated playback and discard late audio events afte
     assert.equal(player.notice.value, '');
 });
 
-test('save a queue, search and edit ordered tracks, play, then confirm deletion', async t => {
+test('create a playlist, search and edit ordered tracks, play, then confirm deletion', async t => {
     const calls = [];
     let saved;
     let approved = false;
@@ -261,11 +237,7 @@ test('save a queue, search and edit ordered tracks, play, then confirm deletion'
         saved = {...body, id: 'day', revision: (saved?.revision ?? 0) + 1, tracks};
         return {playlist: saved};
     }, async () => approved ? '' : null);
-    player.loadPlaylist(payload.tracks, '雨天');
-    await nextTick();
-    center.act('music-queue');
-    await nextTick();
-    await center.act('music-save-queue');
+    await center.session.open(payload.tracks, '雨天');
     await nextTick();
     center.act('playlist-new');
     await nextTick();

@@ -511,7 +511,7 @@ defineExpose({loadConversations, clearHistory, reset});
             <aside id="conversation-sidebar" class="sidebar" aria-label="会话列表" :inert="!sidebarOpen">
                 <div class="conv-sidebar-layout">
                     <div class="conv-sidebar-top">
-                        <button id="new-conversation-btn" type="button" class="new-conv-btn ui-button ui-primary"
+                        <button id="new-conversation-btn" type="button" class="new-conv-btn ui-button"
                             :disabled="locked" @click="handleNewConversation">
                             <span class="new-conv-plus" aria-hidden="true">+</span>
                             <span>新建对话</span>

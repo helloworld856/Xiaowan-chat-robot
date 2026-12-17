@@ -2,7 +2,7 @@
 from collections.abc import Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import json
 import random
 from typing import Literal
@@ -10,7 +10,6 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.logger.account_logging import log_event, logger
-from app.tools.access import require_enabled
 from .client import (
     LocalTrackRecord,
     TRACK_ID_PATTERN,
@@ -46,7 +45,7 @@ _GENERIC_TERMS = frozenset((
 def is_random_play(args: dict) -> bool:
     query = args.get('query', '')
     return (
-        not args.get('append') and not args.get('track_id')
+        not args.get('track_id')
         and isinstance(query, str) and (not query.strip() or query.strip().lower() in _GENERIC_TERMS)
     )
 
@@ -128,10 +127,6 @@ def apply_music_output(context: MusicTurnContext, payload: dict) -> MusicTurnCon
     ids = [t['id'] for t in tracks if isinstance(t, dict) and is_valid_track_id(t.get('id'))]
     if not ids:
         return context
-    if command.get('action') == 'enqueue' and context.current_track_id:
-        return replace(
-            context, has_active_playlist=context.has_active_playlist or ids[0] != context.current_track_id,
-        )
     recent = context.recent_track_ids
     if command.get('autoplay', True) is not False:
         recent = _record_played_id(recent, ids[0])
@@ -246,7 +241,7 @@ def search_music(query: str = '', limit: int = DEFAULT_SEARCH_LIMIT, offset: int
     return _music_payload('search', message=msg, tracks=tracks, total=total)
 
 
-def play_music(query: str = '', track_id: str = '', append: bool = False) -> str:
+def play_music(query: str = '', track_id: str = '') -> str:
     logger.info('调用本地音乐点播工具...')
     cleaned_id = track_id.strip()
     cleaned_query = query.strip()
@@ -259,12 +254,10 @@ def play_music(query: str = '', track_id: str = '', append: bool = False) -> str
 
     ctx = _MUSIC_TURN_CONTEXT.get()
     recent_ids = ctx.recent_track_ids if ctx is not None else ()
-    if ctx and ctx.has_active_playlist and not cleaned_id and not append:
+    if ctx and ctx.has_active_playlist and not cleaned_id:
         if cleaned_query.lower() in _NEXT_TERMS:
-            require_enabled('control_player')
             return control_player('next')
         if cleaned_query.lower() in _PREV_TERMS:
-            require_enabled('control_player')
             return control_player('prev')
 
     index = get_music_index()
@@ -277,7 +270,7 @@ def play_music(query: str = '', track_id: str = '', append: bool = False) -> str
         matches = index.matching_tracks(cleaned_query)
         record = index.lookup(matches[0].id) if matches else None
     else:
-        if len(all_tracks) == 1 and all_tracks[0].id in recent_ids and not append:
+        if len(all_tracks) == 1 and all_tracks[0].id in recent_ids:
             only = all_tracks[0]
             return f'本地音乐库目前只有 1 首歌曲（《{only.title}》- {only.artist}），暂无其他歌曲可切换。'
         record = index.lookup(_pick_random_track(all_tracks, recent_ids).id)
@@ -287,14 +280,12 @@ def play_music(query: str = '', track_id: str = '', append: bool = False) -> str
         return f'本地音乐库中未找到可播放的「{target}」，请重新选曲。'
 
     track = record.public_dict()
-    action = 'enqueue' if append else 'play_track'
-    verb = '已加入队列' if append else '正在播放'
     logger.info('本地音乐点播成功：%s - %s', record.artist, record.title)
     return _music_payload(
         'play',
-        message=f'{verb}：《{record.title}》- {record.artist}（前端音乐卡片已自动展示封面与播放器，回复简短一句即可，不要插入图片或链接）',
+        message=f'正在播放：《{record.title}》- {record.artist}（前端音乐卡片已自动展示封面与播放器，回复简短一句即可，不要插入图片或链接）',
         tracks=[track],
-        player_command={'action': action, 'track': track},
+        player_command={'action': 'play_track', 'track': track},
     )
 
 
@@ -354,7 +345,6 @@ def control_player(
         return '不支持的播放器控制动作。'
     ctx = _MUSIC_TURN_CONTEXT.get()
     if ctx is not None and action in ('next', 'prev') and not ctx.has_active_playlist:
-        require_enabled('play_music')
         return play_music(query='')
     return _music_payload(
         'control',

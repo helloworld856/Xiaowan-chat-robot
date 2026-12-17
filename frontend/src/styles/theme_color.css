@@ -1,218 +1,198 @@
-/* ========== 主题色与光学材质 Token ========== */
+/* ========== 主题色与 Apple 光学材质系统 ========== */
 
-/* 组件统一读取这些颜色、材质与动效变量，主题仅覆盖对应色板。 */
+/* 组件统一读取这些颜色、材质与阻尼曲线变量，主题仅覆盖对应色板。 */
 :root {
     --action-bg: var(--select-accent);
-    --action-hover: color-mix(in srgb, var(--action-bg) 86%, black);
-    --destructive-bg: #d92d38;
-    --destructive-hover: #be1f2a;
-    --danger: var(--destructive-bg);
-    --success: #147a57;
-    --warning: #9c5607;
-    --field-bg: #fff;
-    --control-line: rgba(0, 0, 0, 0.13);
-    --dialog-backdrop: rgb(14 22 36 / 32%);
+    --action-hover: color-mix(in srgb, var(--action-bg) 88%, black);
+    --destructive-bg: #ff3b30;
+    --destructive-hover: #e03025;
+    --danger: #d70015;
+    --success: #1d8348;
+    --warning: #b25000;
+    --field-bg: #ffffff;
+    --control-line: rgba(0, 0, 0, 0.12);
+    --dialog-backdrop: rgba(0, 0, 0, 0.24);
     --scroll-track: transparent;
     --menu-text: #1d1d1f;
 
-    /* 苹果风格材质、圆角与动效曲线 */
-    --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+    /* Apple 临界阻尼曲线（快响应、无多余回弹） */
+    --ease-apple: cubic-bezier(0.25, 1, 0.5, 1);
     --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
-    --ease-overshoot: cubic-bezier(0.34, 1.45, 0.64, 1);
-    --glass-blur: saturate(180%) blur(22px);
-    --glass-blur-subtle: saturate(150%) blur(14px);
-    --surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    --ease-overshoot: cubic-bezier(0.22, 1, 0.36, 1);
+    --glass-blur: saturate(180%) blur(20px);
+    --glass-blur-subtle: saturate(150%) blur(12px);
+    --surface-highlight: inset 0 0.5px 0 rgba(255, 255, 255, 0.75);
     --popover-shadow:
-        0 4px 16px rgb(var(--shade-rgb, 15 23 42) / 9%),
-        0 14px 36px rgb(var(--shade-rgb, 15 23 42) / 14%);
+        0 2px 8px rgb(var(--shade-rgb, 0 0 0) / 6%),
+        0 12px 28px rgb(var(--shade-rgb, 0 0 0) / 12%);
     --dialog-shadow:
-        0 0 0 1px color-mix(in srgb, var(--code-border) 80%, transparent),
-        0 24px 64px rgb(var(--shade-rgb, 15 23 42) / 20%),
-        0 4px 16px rgb(var(--shade-rgb, 15 23 42) / 7%);
-    --focus-ring: 0 0 0 3.5px color-mix(in srgb, var(--select-accent) 20%, transparent);
-    --group-bg: rgba(0, 0, 0, 0.032);
-    --group-border: rgba(0, 0, 0, 0.065);
+        0 20px 56px rgb(var(--shade-rgb, 0 0 0) / 18%),
+        0 2px 10px rgb(var(--shade-rgb, 0 0 0) / 6%);
+    --focus-ring: 0 0 0 3px color-mix(in srgb, var(--select-accent) 22%, transparent);
+    --group-bg: rgba(0, 0, 0, 0.03);
+    --group-border: rgba(0, 0, 0, 0.06);
 
     /* 代码与工具卡片 */
-    --code-bg: #f6f7f9;
-    --code-header-bg: #eceef2;
-    --code-border: rgba(0, 0, 0, 0.085);
+    --code-bg: #f5f5f7;
+    --code-header-bg: #ededf0;
+    --code-border: rgba(0, 0, 0, 0.08);
     --code-fg: #1d1d1f;
     --code-muted: #6e6e73;
-    --code-inline-bg: rgba(29, 29, 31, 0.07);
+    --code-inline-bg: rgba(0, 0, 0, 0.055);
     --code-inline-fg: #1d1d1f;
-    --tool-bg: rgba(255, 255, 255, 0.76);
+    --tool-bg: #f8f8fa;
 }
 
-/* 朗朗白日（Bright Clear Daylight，新账号默认） */
+/* 朗朗白日（Apple 原生纯净日光白，新账号默认） */
 html.theme0 {
-    --bg-gradient:
-        radial-gradient(at 14% 10%, #fff8e2 0%, transparent 48%),
-        radial-gradient(at 88% 12%, #e3f0ff 0%, transparent 48%),
-        radial-gradient(at 50% 90%, #eef5fc 0%, transparent 55%),
-        linear-gradient(160deg, #ffffff 0%, #f7f9fd 55%, #eef4fb 100%);
-    --chat-bg: rgba(255, 255, 255, 0.88);
-    --chat-border: rgba(18, 42, 74, 0.08);
+    --bg-gradient: linear-gradient(180deg, #fbfbfd 0%, #f5f5f7 100%);
+    --chat-bg: rgba(255, 255, 255, 0.9);
+    --chat-border: rgba(0, 0, 0, 0.08);
     --chat-shadow:
-        0 4px 18px rgb(18 42 74 / 5%),
-        0 18px 46px rgb(18 42 74 / 8%);
-    --shade-rgb: 18 42 74;
-
-    --user-bubble: #1e63db;
-    --user-text: #ffffff;
-    --bot-bubble: #f5f7fb;
-    --bot-text: #1d1d1f;
-
-    --input-bg: rgba(255, 255, 255, 0.9);
-    --input-border: rgba(24, 86, 196, 0.16);
-    --input-focus: rgba(24, 86, 196, 0.45);
-    --control-line: rgba(18, 42, 74, 0.13);
-    --select-accent: #1856c4;
-    --action-hover: #2d70e3;
-    --success: #147a57;
-    --warning: #9c5607;
-
-    --scroll-thumb: rgba(18, 42, 74, 0.18);
-    --scroll-thumb-hover: rgba(18, 42, 74, 0.34);
-    --menu-bg: rgba(255, 255, 255, 0.86);
-    --menu-hover: rgba(24, 86, 196, 0.075);
-    --menu-text: #1d1d1f;
-    --setting-bg: #ffffff;
-    --group-bg: #f4f7fb;
-    --group-border: rgba(18, 42, 74, 0.065);
-    --dialog-backdrop: rgb(14 28 48 / 28%);
-
-    --code-bg: #f6f8fb;
-    --code-header-bg: #edf1f7;
-    --code-border: rgba(18, 42, 74, 0.09);
-    --code-fg: #1d1d1f;
-    --code-muted: #666c75;
-    --code-inline-bg: rgb(18 42 74 / 6.5%);
-    --code-inline-fg: #1d1d1f;
-    --tool-bg: rgba(255, 255, 255, 0.8);
-    accent-color: var(--select-accent);
-}
-
-html.theme0 ::selection { background: #1e63db; color: #fff; }
-html.theme0 .user_bubble ::selection { background: #fff; color: #1856c4; }
-
-/* 海阔天空（弥散晴空蓝） */
-html.theme1 {
-    --bg-gradient:
-        radial-gradient(at 15% 15%, #e8f4ff 0%, transparent 55%),
-        radial-gradient(at 85% 20%, #d2eaff 0%, transparent 52%),
-        radial-gradient(at 55% 88%, #c6e2ff 0%, transparent 58%),
-        linear-gradient(145deg, #eef6ff 0%, #d5eaff 50%, #bedeff 100%);
-
-    --chat-bg: rgba(255, 255, 255, 0.76);
-    --chat-border: rgba(255, 255, 255, 0.68);
-    --chat-shadow:
-        0 4px 18px rgba(10, 58, 122, 0.055),
-        0 18px 44px rgba(10, 58, 122, 0.095);
-    --shade-rgb: 14 45 92;
+        0 1px 3px rgba(0, 0, 0, 0.03),
+        0 10px 30px rgba(0, 0, 0, 0.05);
+    --shade-rgb: 0 0 0;
 
     --user-bubble: #0071e3;
     --user-text: #ffffff;
-    --bot-bubble: rgba(255, 255, 255, 0.9);
-    --bot-text: #1c2430;
+    --bot-bubble: #f2f2f7;
+    --bot-text: #1d1d1f;
 
-    --input-bg: rgba(255, 255, 255, 0.86);
-    --input-border: rgba(0, 113, 227, 0.18);
-    --input-focus: rgba(0, 113, 227, 0.45);
-    --control-line: rgba(14, 45, 92, 0.14);
+    --input-bg: rgba(255, 255, 255, 0.94);
+    --input-border: rgba(0, 0, 0, 0.12);
+    --input-focus: rgba(0, 113, 227, 0.55);
+    --control-line: rgba(0, 0, 0, 0.12);
+    --select-accent: #0071e3;
+    --action-hover: #0077ed;
+    --success: #1d8348;
+    --warning: #b25000;
 
-    --scroll-thumb: rgba(0, 102, 204, 0.22);
-    --scroll-thumb-hover: rgba(0, 102, 204, 0.4);
+    --scroll-thumb: rgba(0, 0, 0, 0.18);
+    --scroll-thumb-hover: rgba(0, 0, 0, 0.32);
+    --menu-bg: rgba(255, 255, 255, 0.88);
+    --menu-hover: rgba(0, 0, 0, 0.05);
+    --menu-text: #1d1d1f;
+    --setting-bg: #ffffff;
+    --group-bg: #f5f5f7;
+    --group-border: rgba(0, 0, 0, 0.06);
+    --dialog-backdrop: rgba(0, 0, 0, 0.22);
 
-    --menu-bg: rgba(250, 252, 255, 0.84);
-    --menu-hover: rgba(0, 113, 227, 0.08);
-    --menu-text: #1c2430;
+    --code-bg: #f5f5f7;
+    --code-header-bg: #ececef;
+    --code-border: rgba(0, 0, 0, 0.08);
+    --code-fg: #1d1d1f;
+    --code-muted: #6e6e73;
+    --code-inline-bg: rgba(0, 0, 0, 0.055);
+    --code-inline-fg: #1d1d1f;
+    --tool-bg: #f8f8fa;
+    accent-color: var(--select-accent);
+}
 
-    --setting-bg: #fbfdff;
-    --group-bg: rgba(226, 239, 255, 0.56);
-    --group-border: rgba(0, 102, 204, 0.09);
+html.theme0 ::selection { background: rgba(0, 113, 227, 0.2); color: inherit; }
+html.theme0 .user_bubble ::selection { background: rgba(255, 255, 255, 0.32); color: #fff; }
+
+/* 海阔天空（低饱和晴空蓝） */
+html.theme1 {
+    --bg-gradient: linear-gradient(180deg, #f2f7fd 0%, #e4effb 100%);
+    --chat-bg: rgba(255, 255, 255, 0.84);
+    --chat-border: rgba(12, 42, 84, 0.08);
+    --chat-shadow:
+        0 1px 3px rgba(12, 42, 84, 0.04),
+        0 10px 30px rgba(12, 42, 84, 0.06);
+    --shade-rgb: 12 42 84;
+
+    --user-bubble: #0071e3;
+    --user-text: #ffffff;
+    --bot-bubble: #f1f5fa;
+    --bot-text: #1d1d1f;
+
+    --input-bg: rgba(255, 255, 255, 0.92);
+    --input-border: rgba(12, 42, 84, 0.13);
+    --input-focus: rgba(0, 113, 227, 0.5);
+    --control-line: rgba(12, 42, 84, 0.13);
+
+    --scroll-thumb: rgba(12, 42, 84, 0.18);
+    --scroll-thumb-hover: rgba(12, 42, 84, 0.32);
+
+    --menu-bg: rgba(252, 254, 255, 0.88);
+    --menu-hover: rgba(12, 42, 84, 0.055);
+    --menu-text: #1d1d1f;
+
+    --setting-bg: #ffffff;
+    --group-bg: #f0f5fb;
+    --group-border: rgba(12, 42, 84, 0.065);
     --select-accent: #0066cc;
-    --code-border: rgba(14, 45, 92, 0.1);
+    --code-border: rgba(12, 42, 84, 0.085);
 }
 
-/* 夏日海岸（柔光暖沙金） */
+/* 夏日海岸（克制暖杏砂色） */
 html.theme2 {
-    --bg-gradient:
-        radial-gradient(at 18% 12%, #fff6e8 0%, transparent 55%),
-        radial-gradient(at 86% 24%, #ffe4c4 0%, transparent 52%),
-        radial-gradient(at 52% 90%, #f9d5bc 0%, transparent 58%),
-        linear-gradient(145deg, #fff8ef 0%, #fde8cf 52%, #f8d5bd 100%);
-
-    --chat-bg: rgba(255, 252, 248, 0.78);
-    --chat-border: rgba(255, 255, 255, 0.7);
+    --bg-gradient: linear-gradient(180deg, #fcf8f2 0%, #f5eadc 100%);
+    --chat-bg: rgba(255, 253, 250, 0.86);
+    --chat-border: rgba(92, 52, 20, 0.085);
     --chat-shadow:
-        0 4px 18px rgba(128, 66, 24, 0.06),
-        0 18px 44px rgba(128, 66, 24, 0.1);
-    --shade-rgb: 110 58 22;
+        0 1px 3px rgba(92, 52, 20, 0.04),
+        0 10px 30px rgba(92, 52, 20, 0.06);
+    --shade-rgb: 92 52 20;
 
-    --user-bubble: #c65d10;
+    --user-bubble: #c25b12;
     --user-text: #ffffff;
-    --bot-bubble: rgba(255, 252, 247, 0.92);
-    --bot-text: #3b2a1d;
+    --bot-bubble: #f6efe7;
+    --bot-text: #2c2118;
 
-    --input-bg: rgba(255, 252, 248, 0.88);
-    --input-border: rgba(176, 86, 18, 0.2);
-    --input-focus: rgba(176, 86, 18, 0.45);
-    --control-line: rgba(110, 58, 22, 0.15);
+    --input-bg: rgba(255, 253, 250, 0.92);
+    --input-border: rgba(92, 52, 20, 0.14);
+    --input-focus: rgba(194, 91, 18, 0.45);
+    --control-line: rgba(92, 52, 20, 0.14);
 
-    --scroll-thumb: rgba(176, 86, 18, 0.24);
-    --scroll-thumb-hover: rgba(176, 86, 18, 0.42);
+    --scroll-thumb: rgba(92, 52, 20, 0.2);
+    --scroll-thumb-hover: rgba(92, 52, 20, 0.34);
 
-    --menu-bg: rgba(255, 252, 248, 0.85);
-    --menu-hover: rgba(198, 93, 16, 0.085);
-    --menu-text: #3b2a1d;
+    --menu-bg: rgba(255, 253, 250, 0.88);
+    --menu-hover: rgba(92, 52, 20, 0.055);
+    --menu-text: #2c2118;
 
-    --setting-bg: #fffdfb;
-    --group-bg: rgba(246, 232, 214, 0.52);
-    --group-border: rgba(158, 71, 6, 0.09);
-    --select-accent: #9e4706;
-    --code-bg: #faf6f1;
-    --code-header-bg: #f3ece3;
-    --code-border: rgba(110, 58, 22, 0.1);
+    --setting-bg: #fffdfa;
+    --group-bg: #f6efe6;
+    --group-border: rgba(92, 52, 20, 0.07);
+    --select-accent: #a64b0a;
+    --code-bg: #f8f3ed;
+    --code-header-bg: #efe7de;
+    --code-border: rgba(92, 52, 20, 0.09);
 }
 
-/* 樱雨绵绵（柔雾樱粉） */
+/* 樱雨绵绵（低饱和雾粉） */
 html.theme3 {
-    --bg-gradient:
-        radial-gradient(at 15% 15%, #fff1f5 0%, transparent 55%),
-        radial-gradient(at 85% 20%, #ffdde7 0%, transparent 52%),
-        radial-gradient(at 52% 88%, #f8cfdc 0%, transparent 58%),
-        linear-gradient(145deg, #fff6f8 0%, #fce3eb 52%, #f7d0da 100%);
-
-    --chat-bg: rgba(255, 252, 253, 0.78);
-    --chat-border: rgba(255, 255, 255, 0.7);
+    --bg-gradient: linear-gradient(180deg, #fdf6f8 0%, #f6e7ec 100%);
+    --chat-bg: rgba(255, 253, 254, 0.86);
+    --chat-border: rgba(96, 36, 58, 0.085);
     --chat-shadow:
-        0 4px 18px rgba(116, 40, 68, 0.06),
-        0 18px 44px rgba(116, 40, 68, 0.1);
-    --shade-rgb: 108 38 64;
+        0 1px 3px rgba(96, 36, 58, 0.04),
+        0 10px 30px rgba(96, 36, 58, 0.06);
+    --shade-rgb: 96 36 58;
 
-    --user-bubble: #c6486c;
+    --user-bubble: #c24669;
     --user-text: #ffffff;
-    --bot-bubble: rgba(255, 253, 254, 0.92);
-    --bot-text: #3e2530;
+    --bot-bubble: #f7edf0;
+    --bot-text: #2e1e24;
 
-    --input-bg: rgba(255, 252, 253, 0.88);
-    --input-border: rgba(168, 52, 89, 0.2);
-    --input-focus: rgba(168, 52, 89, 0.45);
-    --control-line: rgba(108, 38, 64, 0.14);
+    --input-bg: rgba(255, 253, 254, 0.92);
+    --input-border: rgba(96, 36, 58, 0.14);
+    --input-focus: rgba(194, 70, 105, 0.45);
+    --control-line: rgba(96, 36, 58, 0.14);
 
-    --scroll-thumb: rgba(168, 52, 89, 0.22);
-    --scroll-thumb-hover: rgba(168, 52, 89, 0.4);
+    --scroll-thumb: rgba(96, 36, 58, 0.2);
+    --scroll-thumb-hover: rgba(96, 36, 58, 0.34);
 
-    --menu-bg: rgba(255, 251, 253, 0.85);
-    --menu-hover: rgba(168, 52, 89, 0.08);
-    --menu-text: #3e2530;
+    --menu-bg: rgba(255, 252, 253, 0.88);
+    --menu-hover: rgba(96, 36, 58, 0.055);
+    --menu-text: #2e1e24;
 
     --setting-bg: #fffcfd;
-    --group-bg: rgba(249, 230, 237, 0.52);
-    --group-border: rgba(168, 52, 89, 0.09);
-    --select-accent: #a83459;
-    --code-bg: #faf5f7;
-    --code-header-bg: #f3eaee;
-    --code-border: rgba(108, 38, 64, 0.1);
+    --group-bg: #f7ecf0;
+    --group-border: rgba(96, 36, 58, 0.07);
+    --select-accent: #ad375a;
+    --code-bg: #f9f2f5;
+    --code-header-bg: #f1e6eb;
+    --code-border: rgba(96, 36, 58, 0.09);
 }

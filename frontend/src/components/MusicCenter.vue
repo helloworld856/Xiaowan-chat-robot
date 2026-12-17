@@ -15,11 +15,10 @@ const props = defineProps<{
     confirmAction: (options: ConfirmOptions) => Promise<string | null>;
 }>();
 const player = useMusicPlayer();
-const {currentTrack, currentTime, duration, playing, queue, currentIndex, playlistTitle, notice, mode, volume, muted} = player;
-const modes = {list: '列表循环', single: '单曲循环', shuffle: '随机播放'};
+const {currentTrack, currentTime, duration, playing, notice} = player;
 const brokenCover = ref('');
 const dialog = ref<HTMLDialogElement | null>(null);
-const page = ref<'queue' | 'lists' | 'edit' | 'library'>('lists');
+const page = ref<'lists' | 'edit' | 'library'>('lists');
 const playlists = ref<Playlist[]>([]);
 const loaded = ref(false);
 const incoming = ref<MusicTrack[]>([]);
@@ -36,7 +35,6 @@ const status = ref('');
 let generation = 0;
 
 const heading = computed(() => {
-    if (page.value === 'queue') return '播放队列';
     if (page.value === 'edit') return draft.value?.id ? '编辑歌单' : '新建歌单';
     if (page.value === 'library') return '从本地曲库添加';
     return incoming.value.length ? '加入歌单' : '我的歌单';
@@ -71,12 +69,6 @@ async function run<T>(operation: 'read' | 'write', request: () => Promise<T>, ap
     } finally {
         if (token === generation) pending.value = null;
     }
-}
-
-function showQueue() {
-    page.value = 'queue';
-    status.value = '';
-    openDialog(dialog.value!);
 }
 
 function open(tracks: MusicTrack[] = [], title = '') {
@@ -139,7 +131,7 @@ function save() {
 async function remove(item: Playlist) {
     const token = generation;
     const confirmed = await props.confirmAction({
-        title: '确认删除歌单？', description: `「${item.title}」将被删除，本地音频文件和播放队列会保留。`,
+        title: '确认删除歌单？', description: `「${item.title}」将被删除，本地音频文件会保留。`,
         action: '删除歌单', destructive: true,
     });
     if (confirmed === null || token !== generation) return;
@@ -190,7 +182,7 @@ defineExpose({open, reset});
 
 <template>
     <section v-if="currentTrack" id="music-mini" aria-label="迷你播放器">
-        <button class="music-now" type="button" title="查看播放队列" @click="showQueue">
+        <div class="music-now">
             <span class="music-cover music-cover-sm">
                 <img v-if="brokenCover !== currentTrack.id" :src="currentTrack.artwork_url" alt=""
                     @error="brokenCover = currentTrack.id">
@@ -200,7 +192,7 @@ defineExpose({open, reset});
                 <span class="music-title">{{ currentTrack.title }}</span>
                 <span class="music-artist">{{ currentTrack.artist }}</span>
             </span>
-        </button>
+        </div>
         <div class="music-transport">
             <button id="music-prev" type="button" aria-label="上一首" title="上一首" @click="player.prev(false)">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zm14 0v14L8 12z"/></svg>
@@ -220,11 +212,7 @@ defineExpose({open, reset});
                 :value="currentTime" aria-label="播放进度" @input="player.seek(valueOfInput($event))">
             <span class="music-time">{{ formatDurationSeconds(duration) }}</span>
         </div>
-        <button id="music-queue" type="button" aria-label="播放队列和歌单" title="播放队列和歌单" @click="showQueue">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h17v2H3zm0 6h10v2H3zm0 6h10v2H3zm13-7v10l7-5z"/></svg>
-            {{ queue.length }}
-        </button>
-        <button id="music-dismiss" type="button" aria-label="关闭播放器并清空队列" title="关闭播放器并清空队列"
+        <button id="music-dismiss" type="button" aria-label="关闭播放器" title="关闭播放器"
             @click="player.clearQueue">×</button>
         <InlineNotice v-if="notice" class="music-notice" kind="warning">{{ notice }}</InlineNotice>
     </section>
@@ -237,46 +225,14 @@ defineExpose({open, reset});
                 <button v-if="page === 'edit' || page === 'library'" id="playlist-back" type="button"
                     class="ui-link" :disabled="busy" @click="back">返回</button>
             </template>
-            <button v-if="page === 'queue'" class="ui-link" type="button" @click="open()">我的歌单</button>
-            <button v-else-if="page === 'lists' && queue.length" class="ui-link" type="button"
-                :disabled="busy" @click="showQueue">播放队列</button>
         </DialogHeader>
         <div class="music-panel">
             <p v-if="busy" class="music-status" role="status">{{ pending === 'write' ? '正在提交…' : '正在读取…' }}</p>
             <InlineNotice v-else-if="status" kind="success">{{ status }}</InlineNotice>
-            <template v-if="page === 'queue'">
-                <div class="music-actions">
-                    <button id="music-mode" type="button" title="切换播放模式" @click="player.cycleMode">
-                        {{ modes[mode] }}
-                    </button>
-                    <button type="button" @click="player.toggleMute">{{ muted ? '取消静音' : '静音' }}</button>
-                    <input type="range" aria-label="音量" min="0" max="1" step="0.01" :value="muted ? 0 : volume"
-                        @input="player.setVolume(valueOfInput($event))">
-                </div>
-                <ol class="music-items" aria-label="当前队列">
-                    <li v-for="(track, index) in queue" :key="track.id" :class="{current: currentIndex === index}">
-                        <button class="music-item-name" type="button"
-                            @click="currentIndex === index ? player.togglePlay() : player.playTrack(track)">
-                            {{ currentIndex === index && playing ? '❚❚' : '▶' }} {{ track.title }}
-                            <small>{{ track.artist }}</small>
-                        </button>
-                        <button :id="`music-remove-${index}`" type="button" :aria-label="`从队列移除 ${track.title}`"
-                            @click="player.removeFromQueue(index)">移除</button>
-                    </li>
-                </ol>
-                <p v-if="!queue.length" class="music-empty">队列为空，可从我的歌单选择音乐。</p>
-                <footer v-else>
-                    <span>{{ playlistTitle || '当前队列' }} · {{ queue.length }} 首</span>
-                    <button id="music-save-queue" class="ui-button ui-primary" type="button"
-                        @click="open(queue, playlistTitle)">保存当前队列</button>
-                </footer>
-            </template>
-            <template v-else-if="page === 'lists'">
+            <template v-if="page === 'lists'">
                 <div v-if="loaded" class="music-actions">
                     <button id="playlist-new" class="ui-button ui-primary" type="button" :disabled="busy"
                         @click="edit()">＋ 新建歌单</button>
-                    <button v-if="queue.length && !incoming.length" type="button" :disabled="busy"
-                        @click="open(queue, playlistTitle)">保存当前队列</button>
                 </div>
                 <p v-if="!busy && !loaded" class="music-empty">
                     未能读取歌单。<button id="playlist-retry" type="button" @click="open(incoming, suggestedTitle)">重试</button>
@@ -306,7 +262,6 @@ defineExpose({open, reset});
                     aria-label="歌单名称" autocomplete="off" :disabled="busy">
                 <div class="music-actions">
                     <button id="playlist-library" type="button" :disabled="busy" @click="openLibrary">＋ 从曲库添加</button>
-                    <button v-if="queue.length" type="button" :disabled="busy" @click="addTracks(queue)">＋ 当前队列</button>
                 </div>
                 <ol class="music-items" aria-label="歌单曲目">
                     <li v-for="(id, index) in draft.track_ids" :key="id">

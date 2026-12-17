@@ -50,7 +50,7 @@ test('password confirmation keeps its controls and uses a distinct destructive a
 test('playlist edits survive backdrop clicks and cancellation during a save', async t => {
     let rejectSave;
     const alerts = [];
-    const player = {currentTrack: ref(null), queue: ref([]), playlistRequest: ref(null)};
+    const player = {currentTrack: ref(null), playlistRequest: ref(null)};
     const view = mountComponent(new URL('MusicCenter.vue', components), {
         imports: {
             '../ts/dialogs.ts': dialogs,

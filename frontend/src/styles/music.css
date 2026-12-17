@@ -2,18 +2,12 @@
 
 .music-card {
     margin: 0.35rem 0;
-    padding: 0.78rem 0.9rem;
+    padding: 0.72rem 0.85rem;
     width: min(100%, 24rem);
-    border-radius: 16px;
+    border-radius: 13px;
     border: 1px solid var(--code-border);
-    background: color-mix(in srgb, var(--setting-bg) 88%, transparent);
-    box-shadow: 0 2px 12px rgb(var(--shade-rgb, 15 23 42) / 6%), var(--surface-highlight);
-    animation: musicCardIn 0.3s var(--ease-apple);
-}
-
-@keyframes musicCardIn {
-    from { opacity: 0; transform: translateY(6px) scale(0.98); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
+    background: var(--setting-bg);
+    box-shadow: 0 1px 4px rgb(var(--shade-rgb, 0 0 0) / 4%);
 }
 
 .music-single-main {

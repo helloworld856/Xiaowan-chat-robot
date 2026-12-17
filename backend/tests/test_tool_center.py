@@ -21,7 +21,7 @@ from app.api.tools import router as tools_router
 from app.chat.scheduler import ChatSessions
 from app.config.system_config import SystemConfig
 from app.logger.account_logging import close_account_logs
-from app.tools.registry import CHAT_TOOLS
+from app.tools.registry import BUILTIN_TOOLS, CHAT_TOOLS, CONFIGURABLE_TOOLS
 
 
 class SharedModel:
@@ -90,7 +90,8 @@ class ToolCenterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get('/tools')).status_code, 401)
         self.assertEqual((await self.client.put('/tools', json={'enabled': []})).status_code, 401)
         initial = await self.get_settings(self.a)
-        self.assertEqual({t['name'] for t in initial['tools']}, {t.name for t in CHAT_TOOLS})
+        self.assertEqual({t['name'] for t in initial['tools']}, {t.name for t in CONFIGURABLE_TOOLS})
+        self.assertTrue({t['name'] for t in initial['tools']}.isdisjoint({t.name for t in BUILTIN_TOOLS}))
         self.assertTrue(all(t['enabled'] and t['title'] and t['description'] for t in initial['tools']))
         await self.save(self.a, ['calculate'])
         self.assertTrue((self.paths.root / 'alice' / 'tools.json').is_file())
@@ -103,6 +104,7 @@ class ToolCenterTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_or_cross_account_writes_do_not_change_permissions(self):
         await self.save(self.a, [])
         for body in ({'user_id': 2, 'enabled': ['calculate']}, {'enabled': ['missing']},
+                     {'enabled': ['play_music']}, {'enabled': ['control_player']},
                      {'enabled': ['calculate', 'calculate']}, {'enabled': [123]}, {}, {'enabled': None}):
             with self.subTest(body=body):
                 response = await self.client.put('/tools', headers=self.a, json=body)
@@ -110,17 +112,18 @@ class ToolCenterTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any(t['enabled'] for t in (await self.get_settings(self.a))['tools']))
 
     async def test_shared_cached_model_is_scoped_per_turn_and_cannot_call_hidden_tools(self):
+        builtin_csv = ','.join(t.name for t in BUILTIN_TOOLS)
         await self.save(self.a, ['get_weather'])
         await self.save(self.b, ['calculate'])
         denied, allowed = await asyncio.gather(self.turn(self.a), self.turn(self.b))
-        self.assertEqual(denied['answer'], 'get_weather')
+        self.assertEqual(denied['answer'], f'get_weather,{builtin_csv}')
         self.assertEqual(denied['parts'][0]['status'], 'error')
         self.assertIn('停用', denied['parts'][0]['output'])
-        self.assertEqual(allowed['answer'], 'calculate')
+        self.assertEqual(allowed['answer'], f'calculate,{builtin_csv}')
         self.assertEqual(allowed['parts'][0]['output'], '0.3')
         await self.save(self.b, [])
         disabled = await self.turn(self.b)
-        self.assertEqual(disabled['answer'], 'none')
+        self.assertEqual(disabled['answer'], builtin_csv)
         self.assertEqual(disabled['parts'][0]['status'], 'error')
         await self.save(self.b, ['calculate'])
         self.assertEqual((await self.turn(self.b))['parts'][0]['output'], '0.3')
@@ -136,6 +139,7 @@ class ToolCenterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.turn(self.a))['parts'][0]['output'], '0.3')
 
     async def test_revoking_while_generating_blocks_execution_and_the_next_model_binding(self):
+        builtin_csv = ','.join(t.name for t in BUILTIN_TOOLS)
         await self.save(self.a, ['calculate'])
         entered, release = Event(), Event()
         stream = SharedModel.stream
@@ -157,15 +161,14 @@ class ToolCenterTests(unittest.IsolatedAsyncioTestCase):
             result = await pending
         self.assertEqual(result['parts'][0]['status'], 'error')
         self.assertIn('停用', result['parts'][0]['output'])
-        self.assertEqual(result['answer'], 'none')
+        self.assertEqual(result['answer'], builtin_csv)
 
-    async def test_disabled_music_tool_cannot_be_reached_by_another_tool(self):
+    async def test_builtin_music_tools_remain_available_when_all_configurable_tools_are_disabled(self):
+        await self.save(self.a, [])
         with patch('app.tools.music_tool.client.paths.MUSIC_DIR', self.paths.root):
             for name, queue_size in (('play_music', 2), ('control_player', 1)):
                 with self.subTest(name=name):
-                    await self.save(self.a, [name])
                     turn = await self.turn(self.a, name, music_state={
                         'queue_size': queue_size, 'current_track_id': '0' * 16,
                     })
-                    self.assertEqual(turn['parts'][0]['status'], 'error')
-                    self.assertIn('停用', turn['parts'][0]['output'])
+                    self.assertEqual(turn['parts'][0]['status'], 'ok')

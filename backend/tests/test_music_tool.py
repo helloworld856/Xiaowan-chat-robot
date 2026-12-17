@@ -156,8 +156,8 @@ class MusicToolTests(unittest.TestCase):
         track_id = played['player_command']['track']['id']
         self.assertEqual(played['player_command']['track']['title'], '稻香')
 
-        by_id = json.loads(play_music(track_id=track_id, append=True))
-        self.assertEqual(by_id['player_command']['action'], 'enqueue')
+        by_id = json.loads(play_music(track_id=track_id))
+        self.assertEqual(by_id['player_command']['action'], 'play_track')
         self.assertEqual(by_id['player_command']['track']['id'], track_id)
 
         random_pick = json.loads(play_music(query='随机播放'))
@@ -187,12 +187,9 @@ class MusicToolTests(unittest.TestCase):
         self.assertEqual(ctrl['kind'], 'control')
         self.assertEqual(ctrl['player_command'], {'action': 'next'})
 
-    def test_legacy_enqueue_preserves_queue_navigation_and_deduplicates(self):
-        first = play_music('晴天')
-        duplicate = play_music('晴天', append=True)
-        queued = play_music('稻香', append=True)
-        self.assertFalse(extract_music_turn_context([first, duplicate]).has_active_playlist)
-        ctx = extract_music_turn_context([first, queued, control_player('stop')])
+    def test_playlist_context_preserves_navigation_across_stop(self):
+        playlist = create_playlist('精选', ['晴天', '稻香'])
+        ctx = extract_music_turn_context([playlist, control_player('stop')])
         with bind_music_turn_context(ctx):
             for action in ('next', 'prev'):
                 self.assertEqual(json.loads(control_player(action))['player_command'], {'action': action})
@@ -484,9 +481,7 @@ class LocalMusicStreamApiTests(unittest.IsolatedAsyncioTestCase):
             state=SimpleNamespace(user=User(1, 'test', 'admin')),
         )
 
-        async def actions(queue_size, *, append=False, random_play=False):
-            if append:
-                pending.append({'id': 'append', 'name': 'play_music', 'args': {'query': 'second', 'append': True}})
+        async def actions(queue_size, *, random_play=False):
             pending.append({'id': 'next', 'name': 'control_player', 'args': {'action': 'next'}})
             if random_play:
                 pending.append({'id': 'play', 'name': 'play_music', 'args': {}})
@@ -504,7 +499,6 @@ class LocalMusicStreamApiTests(unittest.IsolatedAsyncioTestCase):
         single, = await actions(1)
         self.assertEqual(single['action'], 'play_track')
         self.assertEqual(single['track']['title'], 'second')
-        self.assertEqual([c['action'] for c in await actions(1, append=True)], ['enqueue', 'next'])
 
     async def test_local_stream_enforces_auth_range_and_validation(self):
         import httpx

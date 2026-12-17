@@ -1,6 +1,6 @@
 import {computed, ref} from 'vue';
 import {normalizeMusicTrack} from '../ts/music.ts';
-import type {MusicPlayerCommand, MusicPlayerState, MusicTrack, PlayMode} from '../ts/music.ts';
+import type {MusicPlayerCommand, MusicPlayerState, MusicTrack} from '../ts/music.ts';
 
 interface AudioLike {
     src: string;
@@ -25,9 +25,6 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
     const loading = ref(false);
     const currentTime = ref(0);
     const duration = ref(0);
-    const volume = ref(0.85);
-    const muted = ref(false);
-    const mode = ref<PlayMode>('list');
     const notice = ref('');
     const mountedCards = ref<Array<{cardId: string; trackIds: string[]; order: number}>>([]);
     const pinnedCardId = ref('');
@@ -107,8 +104,8 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         }
         if (!audio) return null;
         audio.preload = 'metadata';
-        audio.volume = volume.value;
-        audio.muted = muted.value;
+        audio.volume = 0.85;
+        audio.muted = false;
         const element = audio;
         // 账号退出或清空队列后，旧音频发出的异步事件不能改变新播放器状态。
         function listen(type: string, handler: () => void) {
@@ -230,40 +227,10 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
             loadCurrentTrack(true);
             return;
         }
-
-        const existingIndex = queue.value.findIndex(item => item.id === track.id);
-        if (existingIndex >= 0) {
-            currentIndex.value = existingIndex;
-        } else {
-            queue.value = [...queue.value, track];
-            currentIndex.value = queue.value.length - 1;
-        }
+        queue.value = [track];
+        currentIndex.value = 0;
+        playlistTitle.value = title;
         loadCurrentTrack(true);
-    }
-
-    function enqueueTrack(track: MusicTrack) {
-        const exists = queue.value.some(item => item.id === track.id);
-        if (!exists) {
-            queue.value = [...queue.value, track];
-        }
-        if (currentIndex.value === -1 && queue.value.length > 0) {
-            currentIndex.value = 0;
-            loadCurrentTrack(false);
-        }
-    }
-
-    function removeFromQueue(index: number) {
-        if (index < 0 || index >= queue.value.length) return;
-        if (queue.value.length === 1) {
-            clearQueue();
-            return;
-        }
-        queue.value.splice(index, 1);
-        if (index < currentIndex.value) currentIndex.value--;
-        else if (index === currentIndex.value) {
-            currentIndex.value %= queue.value.length;
-            loadCurrentTrack(playing.value || loading.value);
-        }
     }
 
     function loadPlaylist(tracks: MusicTrack[], title = '', autoplay = true, cardId = '') {
@@ -318,15 +285,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
     function next() {
         const count = queue.value.length;
         if (count === 0) return;
-        if (mode.value === 'shuffle' && count > 1) {
-            let pick = currentIndex.value;
-            while (pick === currentIndex.value) {
-                pick = Math.floor(Math.random() * count);
-            }
-            currentIndex.value = pick;
-        } else {
-            currentIndex.value = (currentIndex.value + 1) % count;
-        }
+        currentIndex.value = (currentIndex.value + 1) % count;
         loadCurrentTrack(true);
     }
 
@@ -342,11 +301,6 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
     }
 
     function handleEnded() {
-        if (mode.value === 'single' && currentTrack.value) {
-            seek(0);
-            resume();
-            return;
-        }
         if (queue.value.length > 1) {
             next();
             return;
@@ -375,38 +329,11 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         }
     }
 
-    function setVolume(value: number) {
-        const clamped = Math.max(0, Math.min(1, value));
-        volume.value = clamped;
-        if (clamped > 0 && muted.value) muted.value = false;
-        if (audio) {
-            audio.volume = clamped;
-            audio.muted = muted.value;
-        }
-    }
-
-    function toggleMute() {
-        muted.value = !muted.value;
-        if (audio) audio.muted = muted.value;
-    }
-
-    function cycleMode() {
-        const order: PlayMode[] = ['list', 'single', 'shuffle'];
-        const nextIndex = (order.indexOf(mode.value) + 1) % order.length;
-        mode.value = order[nextIndex];
-    }
-
     function applyMusicAction(command: MusicPlayerCommand) {
         switch (command.action) {
             case 'play_track': {
                 const track = normalizeMusicTrack(command.track);
-                // 聊天点播单曲时替换播放列表，只有 enqueue 才向当前队列追加。
                 if (track) loadPlaylist([track]);
-                break;
-            }
-            case 'enqueue': {
-                const track = normalizeMusicTrack(command.track);
-                if (track) enqueueTrack(track);
                 break;
             }
             case 'load_playlist': {
@@ -459,9 +386,6 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
     function reset() {
         clearQueue();
         playlistRequest.value = null;
-        volume.value = 0.85;
-        muted.value = false;
-        mode.value = 'list';
     }
 
     return {
@@ -476,9 +400,6 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         loading,
         currentTime,
         duration,
-        volume,
-        muted,
-        mode,
         notice,
         allocateCardId,
         registerCard,
@@ -486,8 +407,6 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         activateCard,
         isCardTrackCurrent,
         playTrack,
-        enqueueTrack,
-        removeFromQueue,
         clearQueue,
         loadPlaylist,
         togglePlay,
@@ -497,9 +416,6 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         prev,
         stop,
         seek,
-        setVolume,
-        toggleMute,
-        cycleMode,
         applyMusicAction,
         reset,
     };

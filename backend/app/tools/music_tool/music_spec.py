@@ -55,11 +55,6 @@ PLAY_MUSIC_SPEC = {
                     "type": "string",
                     "description": "search_music 返回的 16 位曲目编号，优先精确匹配。",
                 },
-                "append": {
-                    "type": "boolean",
-                    "description": "设为 true 时仅加入当前歌单队列，不打断正在播放的歌曲；默认 false 立即播放。",
-                    "default": False,
-                },
             },
             "required": [],
             "additionalProperties": False,
@@ -106,7 +101,7 @@ CONTROL_PLAYER_SPEC = {
         "name": "control_player",
         "description": (
             "控制当前正在播放的气泡音乐卡片状态：暂停（pause）、继续播放（resume）、停止（stop），"
-            "下一首、换一首、切歌用 next，上一首用 prev。按播放器当前队列切换，"
+            "下一首、换一首、切歌用 next，上一首用 prev。播放歌单时按歌单曲目切换，"
             "单曲时会自动随机换歌。切歌时不要同时调用 play_music。"
         ),
         "parameters": {

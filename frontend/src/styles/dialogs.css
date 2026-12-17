@@ -1,14 +1,14 @@
 /* 原生 dialog 负责遮罩和焦点管理。标题、操作区保留在滚动正文之外。 */
 .app-dialog {
-    --dialog-padding: clamp(18px, 4vw, 24px);
+    --dialog-padding: clamp(18px, 4vw, 22px);
     --dialog-gutter: clamp(10px, 3vw, 24px);
-    width: min(var(--dialog-width, 520px), 100% - 2 * var(--dialog-gutter));
+    width: min(var(--dialog-width, 500px), 100% - 2 * var(--dialog-gutter));
     max-width: none;
     max-height: calc(100dvh - 2 * var(--dialog-gutter));
     margin: auto;
     border: 1px solid var(--chat-border);
-    border-radius: 20px;
-    background: color-mix(in srgb, var(--setting-bg) 93%, transparent);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--setting-bg) 95%, transparent);
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
     color: var(--menu-text);
@@ -20,39 +20,33 @@
 .app-dialog[open] { display: flex; flex-direction: column; }
 .app-dialog::backdrop {
     background: var(--dialog-backdrop);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
 }
 .dialog-header {
     display: flex;
     flex: none;
     align-items: center;
     gap: 6px;
-    padding: 12px var(--dialog-padding);
+    padding: 11px var(--dialog-padding);
     border-bottom: 1px solid var(--code-border);
 }
 .dialog-header h2 { flex: 1; overflow-wrap: anywhere; letter-spacing: -0.015em; }
-.dialog-header h2, .confirm-dialog h2 { font-size: 17px; line-height: 1.4; font-weight: 650; }
+.dialog-header h2, .confirm-dialog h2 { font-size: 16px; line-height: 1.4; font-weight: 600; }
 .dialog-icon {
     flex: none;
     display: grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
     border: none;
     border-radius: 50%;
     background: transparent;
     color: var(--code-muted);
     cursor: pointer;
-    transition:
-        background 0.16s var(--ease-apple),
-        color 0.16s var(--ease-apple),
-        transform 0.22s var(--ease-overshoot);
+    transition: background 0.14s var(--ease-apple), color 0.14s var(--ease-apple);
 }
-.dialog-icon:enabled:active { transform: scale(0.9); }
-.dialog-icon svg { transition: transform 0.28s var(--ease-overshoot); }
-.dialog-header > .dialog-icon:last-child:enabled:hover svg { transform: rotate(90deg); }
-#usage-refresh:enabled:hover svg { transform: rotate(135deg); }
+.dialog-icon:enabled:active { opacity: 0.72; }
 .dialog-header > :last-child { margin-right: -6px; }
 .dialog-icon svg, .tools-item svg {
     width: 19px;
@@ -74,22 +68,22 @@
 }
 .ui-field, .ui-button, .ui-link {
     min-width: 0;
-    min-height: 38px;
-    padding: 7px 12px;
+    min-height: 36px;
+    padding: 6px 12px;
     border: 1px solid var(--control-line);
-    border-radius: 10px;
+    border-radius: 8px;
     background: var(--setting-bg);
     color: var(--menu-text);
     font: inherit;
-    font-size: 14px;
+    font-size: 13.5px;
     line-height: 1.45;
-    transition: border-color 0.16s var(--ease-apple), box-shadow 0.16s var(--ease-apple), background 0.16s var(--ease-apple), transform 0.14s var(--ease-apple);
+    transition: border-color 0.14s var(--ease-apple), box-shadow 0.14s var(--ease-apple), background 0.14s var(--ease-apple), opacity 0.12s var(--ease-apple);
 }
 .ui-field { width: 100%; background: var(--field-bg); }
 .ui-field:focus { border-color: var(--input-focus); box-shadow: var(--focus-ring); }
 .ui-button, .ui-link, select.ui-field { cursor: pointer; }
-.ui-button { padding-inline: 16px; font-weight: 500; }
-.ui-button:enabled:active { transform: scale(0.97); }
+.ui-button { padding-inline: 15px; font-weight: 500; }
+.ui-button:enabled:active { opacity: 0.8; }
 .dialog-actions .ui-button { min-width: 74px; }
 .dialog-icon:enabled:hover, .ui-button:enabled:hover { background: var(--menu-hover); color: var(--menu-text); }
 .ui-link { color: var(--select-accent); padding-inline: 6px; background: transparent; border: none; font-weight: 500; }
@@ -143,16 +137,75 @@
     .ui-field, .ui-button, .ui-link { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-    .app-dialog[open] { animation: dialog-in .28s var(--ease-overshoot); }
-    .app-dialog[open]::backdrop { animation: backdrop-in .24s var(--ease-apple); }
-    .app-dialog.closing { animation: dialog-out .16s ease-in forwards; }
-    .app-dialog.closing::backdrop { animation: backdrop-out .16s ease-in forwards; }
-    @keyframes dialog-in { from { opacity: 0; transform: translateY(14px) scale(0.93); } to { opacity: 1; transform: translateY(0) scale(1); } }
-    @keyframes dialog-out { to { opacity: 0; transform: translateY(8px) scale(0.96); } }
+    .app-dialog[open] { animation: dialog-in .18s var(--ease-spring); }
+    .app-dialog[open]::backdrop { animation: backdrop-in .18s var(--ease-apple); }
+    .app-dialog.closing { animation: dialog-out .13s ease-out forwards; }
+    .app-dialog.closing::backdrop { animation: backdrop-out .13s ease-out forwards; }
+    @keyframes dialog-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
+    @keyframes dialog-out { to { opacity: 0; transform: scale(0.985); } }
     @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
     @keyframes backdrop-out { to { opacity: 0; } }
 }
 @media (prefers-reduced-motion: reduce) {
-    .ui-field, .ui-button, .ui-link, .dialog-icon, .dialog-icon svg { transition: none; }
-    .ui-button:enabled:active, .dialog-icon:enabled:active, .dialog-header > .dialog-icon:last-child:enabled:hover svg, #usage-refresh:enabled:hover svg { transform: none; }
+    .ui-field, .ui-button, .ui-link, .dialog-icon { transition: none; }
+}
+
+/* 弹窗统一自定义下拉选择器（设置与用量统计共用毛玻璃弹出面板材质） */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+    .settings-select, .settings-select::picker(select) { appearance: base-select; }
+    .settings-select { align-items: center; gap: 0.55rem; }
+    .settings-select::picker-icon {
+        content: '';
+        flex: none;
+        width: 0.42rem;
+        height: 0.42rem;
+        margin-inline-end: 0.1rem;
+        border-right: 1.5px solid currentColor;
+        border-bottom: 1.5px solid currentColor;
+        color: var(--code-muted);
+        transform: translateY(-0.1rem) rotate(45deg);
+    }
+    .settings-select:open::picker-icon {
+        transform: translateY(0.1rem) rotate(225deg);
+    }
+    .settings-select::picker(select) {
+        position-try-order: normal;
+        min-inline-size: anchor-size(width);
+        max-inline-size: calc(100vw - 2rem);
+        max-block-size: min(17rem, 50dvh);
+        margin-block: 0.3rem;
+        padding: 4px;
+        border: 1px solid var(--chat-border);
+        border-radius: 11px;
+        background: var(--menu-bg);
+        backdrop-filter: var(--glass-blur);
+        -webkit-backdrop-filter: var(--glass-blur);
+        color: var(--menu-text);
+        box-shadow: var(--popover-shadow), var(--surface-highlight);
+        overflow: auto;
+    }
+    .settings-select option {
+        min-block-size: 2rem;
+        gap: 0.55rem;
+        padding: 0.38rem 0.6rem;
+        border-radius: 7px;
+        font-size: 13px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        cursor: pointer;
+    }
+    .settings-select option:checked {
+        background: color-mix(in srgb, var(--select-accent) 11%, transparent);
+        color: var(--select-accent);
+        font-weight: 600;
+    }
+    .settings-select option:enabled:hover, .settings-select option:focus-visible {
+        background: var(--menu-hover);
+        outline: none;
+    }
+    .settings-select option::checkmark {
+        order: 1;
+        margin-inline-start: auto;
+        color: var(--select-accent);
+    }
 }

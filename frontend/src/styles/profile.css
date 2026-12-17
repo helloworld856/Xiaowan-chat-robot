@@ -52,12 +52,7 @@
     aspect-ratio: 1;
     border-radius: 50%;
     object-fit: cover;
-    box-shadow: 0 1px 4px rgb(var(--shade-rgb, 15 23 42) / 10%);
-    transition: transform 0.24s var(--ease-overshoot), box-shadow 0.2s var(--ease-apple);
-}
-.avatar-choice:hover img {
-    transform: translateY(-2px) scale(1.08);
-    box-shadow: 0 4px 12px rgb(var(--shade-rgb, 15 23 42) / 16%);
+    box-shadow: 0 1px 3px rgb(var(--shade-rgb, 0 0 0) / 10%);
 }
 .avatar-choice input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .avatar-choice:hover, .profile-password-link:hover { background: var(--menu-hover); }
@@ -85,8 +80,7 @@
     cursor: pointer;
     transition: background 0.14s var(--ease-apple);
 }
-.profile-password-link span { color: var(--code-muted); font-size: 18px; display: inline-block; transition: transform 0.2s var(--ease-overshoot); }
-.profile-password-link:hover span { transform: translateX(3px); }
+.profile-password-link span { color: var(--code-muted); font-size: 18px; }
 .profile-account-actions { margin-top: 8px; border-top: 1px solid var(--code-border); padding-top: 16px; }
 #profile-password-fields .profile-label:not(:first-child) { margin-top: 16px; }
 @media (max-width: 350px) {

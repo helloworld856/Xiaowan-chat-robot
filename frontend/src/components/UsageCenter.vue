@@ -134,19 +134,21 @@ defineExpose({open, reset});
 
         <div class="uc-body">
             <div v-if="tab === 'usage'" class="uc-filters">
-                <select id="usage-days" :value="String(days)" aria-label="统计时间" :disabled="loading" @change="setDays">
+                <select id="usage-days" class="settings-select ui-field" :value="String(days)" aria-label="统计时间"
+                    :disabled="loading" @change="setDays">
                     <option value="1">今天</option>
                     <option v-for="n in [7, 30, 90]" :key="n" :value="String(n)">近 {{ n }} 天</option>
                 </select>
-                <select v-if="isAdmin" id="usage-account" :value="accountId" aria-label="统计账号"
-                    :disabled="loading" @change="setAccount">
+                <select v-if="isAdmin" id="usage-account" class="settings-select ui-field" :value="accountId"
+                    aria-label="统计账号" :disabled="loading" @change="setAccount">
                     <option value="">我的账号</option>
                     <option value="0">全部账号</option>
                     <option v-for="account in overview?.accounts" :key="account.id" :value="String(account.id)">
                         {{ account.username }}
                     </option>
                 </select>
-                <select id="usage-model" v-model="model" aria-label="统计模型" :disabled="!modelOptions.length">
+                <select id="usage-model" v-model="model" class="settings-select ui-field" aria-label="统计模型"
+                    :disabled="!modelOptions.length">
                     <option value="">全部模型</option>
                     <option v-for="item in modelOptions" :key="modelKey(item)" :value="modelKey(item)">
                         {{ item.provider }} · {{ item.model }}
