@@ -117,14 +117,13 @@ def initialize_schema(pool):
                 answer MEDIUMTEXT NOT NULL,
                 parts MEDIUMTEXT NOT NULL,
                 created_at BIGINT NOT NULL,
-                emotion VARCHAR(16) NULL,
                 PRIMARY KEY (conversation_id, turn_index),
                 INDEX idx_turns_user (user_id, conversation_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ''')
         cursor.execute("SHOW COLUMNS FROM conversation_turns LIKE 'emotion'")
-        if cursor.fetchone() is None:
-            cursor.execute('ALTER TABLE conversation_turns ADD COLUMN emotion VARCHAR(16) NULL')
+        if cursor.fetchone() is not None:
+            cursor.execute('ALTER TABLE conversation_turns DROP COLUMN emotion')
         # 移除旧版单会话陪聊表，统一使用多会话表结构。
         cursor.execute('DROP TABLE IF EXISTS history_messages')
         cursor.execute('DROP TABLE IF EXISTS abstract_messages')

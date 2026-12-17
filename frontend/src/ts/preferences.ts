@@ -2,7 +2,6 @@ import type {Scene} from './scenes.ts';
 
 export interface Preferences {
     scene: Scene;
-    emotion_mode: 'off' | 'avatar' | 'full';
     chat_font_size: 'small' | 'standard' | 'large';
     send_shortcut: 'enter' | 'ctrl_enter';
     theme: 'theme0' | 'theme1' | 'theme2' | 'theme3' | 'theme4';

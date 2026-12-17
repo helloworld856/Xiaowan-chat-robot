@@ -240,11 +240,11 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
             legacy_id = cursor.lastrowid
             cursor.execute('CREATE TABLE history_messages (conversation_round INT PRIMARY KEY, user MEDIUMTEXT, assistant MEDIUMTEXT) ENGINE=MyISAM')
             cursor.execute('CREATE TABLE abstract_messages (abstract MEDIUMTEXT) ENGINE=MyISAM')
-            # 模拟已有会话表的升级路径，不预先创建情绪列。
+            # 模拟含有已下线情绪列的旧会话表，验证启动时自动清理该列。
             cursor.execute('''CREATE TABLE conversation_turns (
                 conversation_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
                 turn_index INT NOT NULL, user MEDIUMTEXT NOT NULL, answer MEDIUMTEXT NOT NULL,
-                parts MEDIUMTEXT NOT NULL, created_at BIGINT NOT NULL,
+                parts MEDIUMTEXT NOT NULL, created_at BIGINT NOT NULL, emotion VARCHAR(16) NULL,
                 PRIMARY KEY (conversation_id, turn_index)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4''')
             connection.commit()
@@ -280,15 +280,12 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                     def stream(self_, messages):
                         user_msg = messages[-1].content
                         if 'wait for B' in user_msg:
-                            self.assertNotIn('[emotion:', messages[0].content)
                             started.set()
                             if not release.wait(10):
                                 raise TimeoutError('B did not finish independently')
                         if 'message B' in user_msg:
                             joined = '\n'.join(m.content for m in messages)
                             self.assertNotIn('wait for B', joined)
-                            self.assertIn('[emotion:', messages[0].content)
-                            yield AIMessageChunk(content='[emotion:happy]\n')
                         yield AIMessageChunk(content=f'{label}::回复', usage_metadata={
                             'input_tokens': 10, 'output_tokens': 4, 'total_tokens': 14,
                         })
@@ -367,7 +364,7 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
 
                         updated_b = await b.post('/profile', json={'nickname': '第二个账号', 'avatar_id': 'fox'})
                         self.assertEqual(updated_b.status_code, 200, updated_b.text)
-                        prefs = {'send_shortcut': 'ctrl_enter', 'emotion_mode': 'full'}
+                        prefs = {'send_shortcut': 'ctrl_enter'}
                         self.assertEqual((await b.post('/settings', json=prefs)).status_code, 200)
                         self.assertEqual((await a.post('/settings', json={'send_shortcut': 'enter'})).status_code, 200)
                         self.assertEqual((await a.get('/conversations')).json()['conversations'], [])
@@ -398,11 +395,6 @@ class MultiUserMySQLTest(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(len(convs), 1)
                             detail = (await client.get(f"/conversations/{convs[0]['id']}")).json()
                             self.assertEqual([(t['user'], t['answer']) for t in detail['turns']], [(message, expected)])
-                            expected_emotion = 'happy' if client is b else None
-                            self.assertEqual(payload['turn'].get('emotion'), expected_emotion)
-                            self.assertEqual(detail['turns'][0].get('emotion'), expected_emotion)
-                            self.assertEqual('event: emotion\n' in http_reply.text, client is b)
-                            self.assertNotIn('[emotion:', http_reply.text)
 
                         await self.check_admin_controls(a, b, registered_user['id'], user_credential)
                         new_admin_password = 'NewAdmin!2026'

@@ -1,5 +1,3 @@
-import type {Emotion} from './global_config.ts';
-
 export interface QuoteTarget {
     speaker: string;
     text: string;
@@ -48,27 +46,6 @@ export function parseQuotedMessage(raw: string): {quote: QuoteTarget | null; bod
         quote: {speaker: match[1], text: match[2]},
         body: match[3],
     };
-}
-
-// 只为没有模型标记的已完成回复选头像。看开场语气，避开引用、代码和长文中的例句。
-export function inferReplyEmotion(answer: string, userBody: string): Emotion {
-    const opening = answer.slice(0, 100).trimStart().split('\n', 1)[0];
-    if (!opening || /^[>`#|]/.test(opening)) return 'calm';
-    if (/晚安|好梦|我也?困了|🥱|😴/.test(opening)) return 'sleepy';
-    if (/抱抱|辛苦[啦了]|心疼|别担心|别难过|我陪你|🫂/.test(opening)) return 'caring';
-    if (/害羞|脸红|不好意思了|别夸|夸我|谢谢夸奖|🙈|😳/.test(opening)) return 'shy';
-    if (/^(哼[，！。~～]|气死我了)|我可要生气了|😤/.test(opening)) return 'angry';
-    if (/^呜呜|我好委屈|我有点委屈|🥺/.test(opening)) return 'hurt';
-    if (/^(天哪|天呐|居然|没想到|真的假的)|😲|😮/.test(opening)) return 'surprised';
-    if (/哈哈|太好[了啦]|好开心|真开心|恭喜|[😊😄🎉]/u.test(opening)) return 'happy';
-
-    const question = userBody.trim();
-    if (question.length <= 48) {
-        if (/好累|难过|不开心|好难受|失眠|心情不好/.test(question)) return 'caring';
-        if (/(你|小晚)(今天)?(真|好|太|很|这么)可爱|我(好|很|真)?喜欢你|夸夸你/.test(question)) return 'shy';
-        if (/^晚安/.test(question)) return 'sleepy';
-    }
-    return /^(你好([呀啊哦，。！？,.!?~～\s]|$)|嗨|早安|hello\b|hi\b)/i.test(opening) ? 'happy' : 'calm';
 }
 
 export function normalizeQuoteSnippet(raw: string): string {

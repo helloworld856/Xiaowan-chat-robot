@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import InlineNotice from './InlineNotice.vue';
 import {computed, nextTick, onBeforeUnmount, ref} from 'vue';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration} from '../ts/api.ts';
 import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
@@ -22,7 +21,6 @@ const inputPrice = ref('');
 const outputPrice = ref('');
 const firstInput = ref<HTMLInputElement[]>([]);
 const busy = ref(false);
-const notice = ref('');
 const enabledCount = computed(() => accounts.value.filter(account => account.enabled).length);
 const matches = (text: string) => text.toLowerCase().includes(search.value.trim().toLowerCase());
 const accountList = computed(() => accounts.value.filter(account => matches(account.username)));
@@ -38,13 +36,12 @@ const uptime = computed(() => {
 
 function selectPanel(next: boolean) {
     pricing.value = next;
-    search.value = notice.value = '';
+    search.value = '';
     editing.value = null;
 }
 
 function edit(item: Account | Price) {
     editing.value = item;
-    notice.value = '';
     if ('id' in item) {
         limit.value = String(item.daily_limit ?? '');
     } else {
@@ -63,13 +60,12 @@ async function save(action: () => Promise<string>, confirmation?: ConfirmOptions
     const current = () => mounted && generation === getRequestGeneration();
     busy.value = true;
     emit('saving', true);
-    notice.value = '';
     try {
         if (confirmation && (await props.confirmAction(confirmation) === null || !current())) return;
         const message = await action();
         if (!current()) return;
         editing.value = null;
-        notice.value = message;
+        props.showAlert(message, 'success');
     } catch (error) {
         if (current() && !(error instanceof AuthRequiredError || error instanceof CancelledRequestError)) {
             props.showAlert(error instanceof Error ? error.message : '保存失败，请重试', 'error');
@@ -151,9 +147,8 @@ function savePrice(price: Price, clear = false) {
         </div>
         <input id="admin-search" v-model="search" type="search" :disabled="busy"
             :placeholder="pricing ? '搜索厂商或模型' : '搜索账号'" :aria-label="pricing ? '搜索厂商或模型' : '搜索账号'"
-            @input="editing = null; notice = ''">
+            @input="editing = null">
     </div>
-    <InlineNotice v-if="notice" kind="success">{{ notice }}</InlineNotice>
     <template v-if="!pricing">
         <p class="uc-muted">输入和输出 Token 合并计算，北京时间 0 点重置。达到额度后暂停后续调用，已开始的调用可能超出额度。</p>
         <ul id="admin-accounts" class="uc-list" aria-label="账号列表">

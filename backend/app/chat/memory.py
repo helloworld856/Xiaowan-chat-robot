@@ -4,7 +4,6 @@ import re
 from logging import WARNING
 
 from app.chat.errors import ChatNotStarted
-from app.chat.emotions import EMOTIONS
 from app.llm.output_parser import model_text, replace_invalid_unicode
 from app.logger.account_logging import log_event, logger
 from app.persona.loader import TEXT_COMPRESS_PERSONA, persona
@@ -56,7 +55,6 @@ def _row_to_turn(row) -> dict:
         'answer': answer,
         'parts': _decode_parts(row[3], answer),
         'created_at': int(row[4]),
-        **({'emotion': row[5]} if row[5] in EMOTIONS else {}),
     }
 
 
@@ -118,7 +116,7 @@ def get_conversation_detail(
         if conv_row is None:
             return None
         query = (
-            'SELECT turn_index, user, answer, parts, created_at, emotion FROM conversation_turns '
+            'SELECT turn_index, user, answer, parts, created_at FROM conversation_turns '
             'WHERE conversation_id = %s AND user_id = %s '
         )
         params = [conversation_id, user_id]
@@ -181,7 +179,6 @@ def _cached_turn(turn: dict) -> dict:
         'answer': turn['answer'],
         'parts': json.loads(json.dumps(turn.get('parts', []), ensure_ascii=False)),
         'created_at': int(turn['created_at']),
-        **({'emotion': turn['emotion']} if turn.get('emotion') in EMOTIONS else {}),
     }
 
 
@@ -202,8 +199,8 @@ def create_conversation_with_turn(
                 conversation_id = int(cursor.lastrowid)
                 cursor.execute(
                     'INSERT INTO conversation_turns '
-                    '(conversation_id, user_id, turn_index, user, answer, parts, created_at, emotion) '
-                    'VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
+                    '(conversation_id, user_id, turn_index, user, answer, parts, created_at) '
+                    'VALUES (%s, %s, %s, %s, %s, %s, %s)',
                     (
                         conversation_id,
                         user_id,
@@ -212,7 +209,6 @@ def create_conversation_with_turn(
                         turn['answer'],
                         json.dumps(turn.get('parts', []), ensure_ascii=False),
                         now_ms,
-                        turn.get('emotion'),
                     ),
                 )
             db.commit()
@@ -281,7 +277,7 @@ class ConversationMemory:
 
     def _read_recent_uncompressed(self, cursor, through_turn: int):
         cursor.execute(
-            'SELECT turn_index, user, answer, parts, created_at, emotion FROM conversation_turns '
+            'SELECT turn_index, user, answer, parts, created_at FROM conversation_turns '
             'WHERE conversation_id = %s AND user_id = %s AND turn_index > %s '
             'ORDER BY turn_index DESC LIMIT %s',
             (self.conversation_id, self.user_id, through_turn, HISTORY_CACHE_LIMIT + 1),
@@ -344,8 +340,8 @@ class ConversationMemory:
                         return False, None
                     cursor.execute(
                         'INSERT INTO conversation_turns '
-                        '(conversation_id, user_id, turn_index, user, answer, parts, created_at, emotion) '
-                        'VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
+                        '(conversation_id, user_id, turn_index, user, answer, parts, created_at) '
+                        'VALUES (%s, %s, %s, %s, %s, %s, %s)',
                         (
                             self.conversation_id,
                             self.user_id,
@@ -354,7 +350,6 @@ class ConversationMemory:
                             turn['answer'],
                             json.dumps(turn.get('parts', []), ensure_ascii=False),
                             now_ms,
-                            turn.get('emotion'),
                         ),
                     )
                 self._commit(db)
@@ -399,7 +394,7 @@ class ConversationMemory:
         try:
             with self._connection() as db, db.cursor() as cursor:
                 cursor.execute(
-                    'SELECT turn_index, user, answer, parts, created_at, emotion FROM conversation_turns '
+                    'SELECT turn_index, user, answer, parts, created_at FROM conversation_turns '
                     'WHERE conversation_id = %s AND user_id = %s AND turn_index > %s '
                     'ORDER BY turn_index ASC LIMIT %s',
                     (self.conversation_id, self.user_id, previous_through, count),

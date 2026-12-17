@@ -124,7 +124,7 @@ test('resizing to a phone closes the drawer and keeps the desktop preference sep
     const stub = {__esModule: true, default: {render: () => null}};
     view = mountComponent(new URL('ChatWorkspace.vue', components), {
         imports: {
-            './ChatComposer.vue': stub, './ChatMessagePart.vue': stub, './AssistantAvatar.vue': stub,
+            './ChatComposer.vue': stub, './ChatMessagePart.vue': stub,
             '../ts/chat_format.ts': {},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({})},
             '../composables/useChat.ts': {useChat: () => ({

@@ -4,11 +4,10 @@ import ChatComposer from './ChatComposer.vue';
 import ChatMessagePart from './ChatMessagePart.vue';
 import MessageActions from './MessageActions.vue';
 import ChatNotice from './ChatNotice.vue';
-import AssistantAvatar from './AssistantAvatar.vue';
 import {useChat, type ChatTurn} from '../composables/useChat.ts';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import type {ProfileInfo} from '../ts/api.ts';
-import {formatChatTimestamp, inferReplyEmotion, parseQuotedMessage, shouldShowTimeDivider} from '../ts/chat_format.ts';
+import {formatChatTimestamp, parseQuotedMessage, shouldShowTimeDivider} from '../ts/chat_format.ts';
 import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import type {Conversation, PersonaInfo} from '../ts/global_config.ts';
 import type {Preferences} from '../ts/preferences.ts';
@@ -17,7 +16,6 @@ const props = defineProps<{
     ready: boolean;
     handleCommand?: (text: string) => boolean;
     shortcut: Preferences['send_shortcut'];
-    emotionMode?: Preferences['emotion_mode'];
     profile: ProfileInfo | null;
     persona: PersonaInfo | null;
     clearingHistory: boolean;
@@ -115,7 +113,6 @@ const userAvatar = computed(() => props.profile?.avatar_url || props.persona?.US
 const userName = computed(() => props.profile?.nickname || '你');
 const botName = computed(() => props.persona?.BOT_NAME || '小晚');
 const botAvatar = computed(() => props.persona?.BOT_AVATAR || undefined);
-const showEmotions = computed(() => props.emotionMode === 'avatar' || props.emotionMode === 'full');
 const query = computed(() => search.value.trim().toLocaleLowerCase());
 
 const filteredConversations = computed(() => {
@@ -138,14 +135,7 @@ const timeline = computed(() => {
             previousAt = turn.createdAt;
         }
         const parsedUser = parseQuotedMessage(turn.user);
-        let emotion;
-        if (showEmotions.value && !turn.streamError) {
-            emotion = turn.emotion;
-            if (!emotion && turn.turnIndex !== null) {
-                emotion = inferReplyEmotion(turn.answer, parsedUser.body);
-            }
-        }
-        return {turn, divider, parsedUser, emotion};
+        return {turn, divider, parsedUser};
     });
 });
 
@@ -603,7 +593,7 @@ defineExpose({loadConversations, clearHistory, reset});
                         :disabled="loadingOlderTurns || loadingConversation" @click="loadEarlierMessages">
                         {{ loadingOlderTurns ? '正在加载…' : '加载更早的消息' }}
                     </button>
-                    <template v-for="{turn, divider, parsedUser, emotion} in timeline" :key="turn.id">
+                    <template v-for="{turn, divider, parsedUser} in timeline" :key="turn.id">
                         <div v-if="divider" class="chat-time-divider" role="separator" :aria-label="`对话时间 ${divider}`">
                             <span>{{ divider }}</span>
                         </div>
@@ -628,8 +618,7 @@ defineExpose({loadConversations, clearHistory, reset});
 
                         <div v-if="turn.parts.length > 0" class="assistant_message">
                             <div class="assistant_bag">
-                                <AssistantAvatar :name="botName" :src="botAvatar" :emotion="emotion"
-                                    :animate="!turn.fromHistory && turn === turns[turns.length - 1]" />
+                                <div class="assistant_avatar" :title="botName"><img :src="botAvatar" alt="助手头像"></div>
                                 <div class="bubble-wrap assistant-bubble-wrap"
                                     :class="{'actions-visible': activeBubble === replyCardId(turn.id)}">
                                     <div :id="replyCardId(turn.id)" class="assistant_card"

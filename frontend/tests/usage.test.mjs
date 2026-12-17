@@ -48,7 +48,7 @@ function setup(t, {admin = false, confirm = async () => '', readUsage = () => re
     const imports = {'../ts/usage.ts': load('usage.ts', {'./api.ts': api}), '../ts/api.ts': api};
     const view = mountComponent(source('components/UsageCenter.vue'), {
         imports: {...imports, './AdminPanel.vue': compileComponent(source('components/AdminPanel.vue'), imports)},
-        props: {isAdmin: admin, showAlert: text => alerts.push(text), confirmAction: confirm},
+        props: {isAdmin: admin, showAlert: (text, kind) => alerts.push([text, kind]), confirmAction: confirm},
     });
     t.after(view.unmount);
     return {...view, requests, alerts};
@@ -180,8 +180,12 @@ test('admin shows live capacity, filters accounts, and confirms before disabling
     await app.act('admin-toggle-7');
     assert.deepEqual(app.requests.at(-1), ['PATCH', '/admin/accounts/7', {enabled: false}]);
     assert.match(app.element('admin-toggle-7').text, /启用/);
+    assert.deepEqual(app.alerts.at(-1), ['Alice 已停用', 'success']);
+    assert.doesNotMatch(app.element('usage-center').text, /Alice 已停用/);
     await app.act('admin-toggle-7');
     assert.deepEqual(app.requests.at(-1), ['PATCH', '/admin/accounts/7', {enabled: true}]);
+    assert.deepEqual(app.alerts.at(-1), ['Alice 已启用', 'success']);
+    assert.doesNotMatch(app.element('usage-center').text, /Alice 已启用/);
 });
 
 test('the daily limit must be a positive integer or explicitly cleared, including for admins', async t => {
@@ -199,11 +203,14 @@ test('the daily limit must be a positive integer or explicitly cleared, includin
     await app.act('admin-limit-form', 'submit');
     assert.deepEqual(app.requests.at(-1), ['PATCH', '/admin/accounts/1', {daily_limit: 12345}]);
     assert.match(app.element('admin-accounts').text, /12,345/);
+    assert.deepEqual(app.alerts.at(-1), ['manager 的每日额度已更新', 'success']);
+    assert.doesNotMatch(app.element('usage-center').text, /每日额度已更新/);
     app.act('admin-edit-7');
     await nextTick();
     app.input('admin-limit', '');
     await app.act('admin-limit-form', 'submit');
     assert.deepEqual(app.requests.at(-1), ['PATCH', '/admin/accounts/7', {daily_limit: null}]);
+    assert.deepEqual(app.alerts.at(-1), ['Alice 的每日额度已更新', 'success']);
 });
 
 test('model pricing requires a valid pair and clears both values together', async t => {
@@ -225,10 +232,12 @@ test('model pricing requires a valid pair and clears both values together', asyn
     assert.deepEqual(app.requests.at(-1), ['PUT', '/admin/prices',
         {provider: '乙', model: 'chat', input_price: 0, output_price: 0.000001}]);
     assert.match(app.element('admin-price-list').text, /0\.000001/);
+    assert.deepEqual(app.alerts.at(-1), ['乙 · chat 的单价已更新', 'success']);
     app.act('admin-price-edit-1');
     await nextTick();
     await app.act('admin-price-clear');
     assert.deepEqual(app.requests.at(-1), ['PUT', '/admin/prices',
         {provider: '乙', model: 'chat', input_price: null, output_price: null}]);
     assert.match(app.element('admin-price-list').text, /未定价/);
+    assert.deepEqual(app.alerts.at(-1), ['乙 · chat 已取消定价', 'success']);
 });

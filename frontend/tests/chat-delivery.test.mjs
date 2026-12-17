@@ -126,25 +126,6 @@ function doneEvent() {
     return {event: 'done', data: {saved: true, conversation, turn: turns[0]}};
 }
 
-test('emotions belong to one reply and survive authoritative completion and history reload', async () => {
-    const history = page(42, [0, 1]);
-    history.turns[0].emotion = 'shy';
-    const {app, request, pending, resolve} = startStream({getConversationAPI: () => history});
-    request.onEvent({event: 'emotion', data: {emotion: 'happy'}});
-    assert.equal(app.turns.value[0].emotion, 'happy');
-    assert.equal(app.turns.value[0].answer, '');
-    assert.deepEqual(app.turns.value[0].parts, []);
-    const done = doneEvent();
-    done.data.turn.emotion = 'shy';
-    request.onEvent(done);
-    resolve();
-    await pending;
-    assert.equal(app.turns.value[0].emotion, 'shy');
-    app.startNewConversation();
-    await app.selectConversation(42);
-    assert.deepEqual(app.turns.value.map(t => t.emotion), ['shy', undefined]);
-});
-
 test('a refused cancellation leaves the stream open for a committed reply', async () => {
     const cancellation = Promise.withResolvers();
     const ids = [];
@@ -802,7 +783,6 @@ test('inline conversation rename ignores Enter during IME composition and submit
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
-            './AssistantAvatar.vue': {__esModule: true, default: {render: () => null}},
             './ChatNotice.vue': {__esModule: true, default: {render: () => null}},
             './ChatMessagePart.vue': {__esModule: true, default: {render: () => null}},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
@@ -875,7 +855,6 @@ test('Escape in a modal leaves the conversation sidebar open', async t => {
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
-            './AssistantAvatar.vue': {__esModule: true, default: {render: () => null}},
             './ChatNotice.vue': {__esModule: true, default: {render: () => null}},
             './ChatMessagePart.vue': {__esModule: true, default: {render: () => null}},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},

@@ -6,7 +6,7 @@ import {
 } from '../ts/api.ts';
 import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import {inputLimits} from '../ts/global_config.ts';
-import type {ChatStreamEvent, Conversation, Emotion, Part, Turn} from '../ts/global_config.ts';
+import type {ChatStreamEvent, Conversation, Part, Turn} from '../ts/global_config.ts';
 import type {MusicPlayerCommand, MusicPlayerState} from '../ts/music.ts';
 
 export interface QuoteDraft {
@@ -17,8 +17,6 @@ export interface QuoteDraft {
 export interface ChatTurn {
     id: string;
     turnIndex: number | null;
-    emotion?: Emotion;
-    fromHistory?: boolean;
     user: string;
     answer: string;
     parts: Part[];
@@ -57,8 +55,6 @@ function historyTurn(conversationId: number, item: Turn): ChatTurn {
     return {
         id: `conv-${conversationId}-turn-${item.turn_index}`,
         turnIndex: item.turn_index,
-        emotion: item.emotion,
-        fromHistory: true,
         user: item.user,
         answer: item.answer,
         parts: item.parts.map(clonePart),
@@ -416,7 +412,6 @@ export function useChat(options: ChatOptions) {
         draftError.value = '';
         turn.failure = undefined;
         turn.streamError = undefined;
-        turn.emotion = undefined;
         turn.parts = [];
         turn.answer = '';
         setBusy(true);
@@ -459,7 +454,6 @@ export function useChat(options: ChatOptions) {
         };
 
         const markStreamError = (message: string) => {
-            turn.emotion = undefined;
             turn.streamError = message;
             turn.parts = turn.parts.map(part =>
                 part.type === 'tool' && part.status === 'running' ? {...part, status: 'error'} : part
@@ -477,9 +471,6 @@ export function useChat(options: ChatOptions) {
                         if (!isCurrent() || activeControl !== control || control.state !== 'active') return;
                         switch (event.event) {
                             case 'start':
-                                break;
-                            case 'emotion':
-                                turn.emotion = event.data.emotion;
                                 break;
                             case 'token':
                                 pendingText += event.data.text;
@@ -504,7 +495,6 @@ export function useChat(options: ChatOptions) {
                                 isTyping.value = false;
                                 cancellable.value = false;
                                 turn.turnIndex = event.data.turn.turn_index;
-                                turn.emotion = event.data.turn.emotion;
                                 turn.parts = parts;
                                 turn.answer = event.data.turn.answer;
                                 turn.createdAt = event.data.turn.created_at;
