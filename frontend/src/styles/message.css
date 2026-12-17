@@ -156,7 +156,7 @@
 .user_bubble {
     background: var(--user-bubble);
     color: var(--user-text);
-    border-bottom-right-radius: 5px;
+    border-top-right-radius: 5px;
     white-space: pre-wrap;
 }
 

@@ -194,16 +194,10 @@ defineExpose({open, reset});
             </span>
         </div>
         <div class="music-transport">
-            <button id="music-prev" type="button" aria-label="上一首" title="上一首" @click="player.prev(false)">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2v14H5zm14 0v14L8 12z"/></svg>
-            </button>
             <button id="music-toggle" type="button" :aria-label="playing ? '暂停' : '播放'" @click="player.togglePlay">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path :d="playing ? 'M6 5h4v14H6zm8 0h4v14h-4z' : 'M7 4v16l13-8z'"/>
                 </svg>
-            </button>
-            <button id="music-next" type="button" aria-label="下一首" title="下一首" @click="player.next">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5h2v14h-2zM5 5v14l11-7z"/></svg>
             </button>
         </div>
         <div class="music-scrubber">

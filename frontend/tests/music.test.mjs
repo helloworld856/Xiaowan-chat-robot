@@ -189,15 +189,12 @@ test('mini player follows the shared audio without playback queue controls', asy
     await nextTick();
     assert.match(center.element('music-mini').text, /晴天/);
     assert.throws(() => center.element('music-queue'));
+    assert.throws(() => center.element('music-prev'));
+    assert.throws(() => center.element('music-next'));
     center.act('music-toggle');
     assert.equal(audio.paused, true);
-    center.act('music-next');
-    await nextTick();
-    assert.match(center.element('music-mini').text, /稻香/);
     center.input('music-seek', '17');
     assert.equal(audio.currentTime, 17);
-    center.act('music-prev');
-    assert.equal(player.currentTrack.value.title, '晴天');
     center.act('music-dismiss');
     await nextTick();
     assert.equal(Boolean(center.element('music-dialog').open), false);

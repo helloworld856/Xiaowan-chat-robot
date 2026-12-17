@@ -166,14 +166,6 @@ function onSeekInput(event: Event) {
                         @input="onSeekInput">
                     <span class="music-time">{{ formatDurationSeconds(player.duration.value) }}</span>
                 </div>
-                <div class="music-mini-transport">
-                    <button type="button" class="music-mini-btn" aria-label="上一首" @click="player.prev()">
-                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M4.5 4.5h1.8v11H4.5zm11 0v11L7.5 10z"/></svg>
-                    </button>
-                    <button type="button" class="music-mini-btn" aria-label="下一首" @click="player.next()">
-                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M13.7 4.5h1.8v11h-1.8zM4.5 4.5v11L12.5 10z"/></svg>
-                    </button>
-                </div>
             </div>
             <p v-if="payload.total && payload.total > payload.tracks.length" class="music-list-hint">
                 曲库共 {{ payload.total }} 首，可说歌名、歌手或“换一批”查看更多

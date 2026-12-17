@@ -1,63 +1,71 @@
-/* ========== 工具管理中心（iOS / macOS 开关列表） ========== */
+/* ========== 工具管理中心紧凑弹窗 ========== */
+#tool-center {
+    --dialog-width: 416px;
+    --dialog-padding: clamp(14px, 3.5vw, 18px);
+}
 #tool-form { display: flex; flex-direction: column; min-height: 0; }
-.tools-body { padding: 8px var(--dialog-padding) 16px; overflow-y: auto; overscroll-behavior: contain; }
-.tools-summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 6px; }
-p.tools-status, .tools-summary { color: var(--code-muted); font-size: 13px; line-height: 1.6; }
-.tools-status { margin-top: 16px; }
-.tools-summary { border-bottom: 1px solid var(--code-border); margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.tools-body { padding: 6px var(--dialog-padding) 12px; font-size: 13.5px; overflow-y: auto; overscroll-behavior: contain; }
+#tool-center .dialog-actions { padding: 11px var(--dialog-padding); }
+.tools-summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 4px; }
+p.tools-status, .tools-summary { color: var(--code-muted); font-size: 12.5px; line-height: 1.5; }
+.tools-status { margin-top: 12px; }
+.tools-summary { border-bottom: 1px solid var(--code-border); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+#tools-toggle-all { min-height: 28px; padding: 2px 6px; font-size: 12.5px; }
 .tools-item:enabled:hover { background: var(--menu-hover); }
 .tools-item {
     border: none;
-    border-radius: 12px;
+    border-radius: 10px;
     background: transparent;
     color: inherit;
     font: inherit;
     cursor: pointer;
     display: grid;
-    grid-template-columns: 22px 1fr 42px;
+    grid-template-columns: 20px 1fr 38px;
     align-items: center;
-    gap: 14px;
-    width: calc(100% + 16px);
-    margin: 2px -8px;
-    padding: 11px 10px;
+    gap: 11px;
+    width: calc(100% + 12px);
+    margin: 2px -6px;
+    padding: 8px 9px;
     text-align: left;
     overflow-wrap: anywhere;
-    transition: background 0.15s var(--ease-apple);
+    transition: background 0.14s var(--ease-apple);
 }
-.tools-item svg { color: var(--code-muted); transition: color 0.15s var(--ease-apple); }
+.tools-item svg { width: 18px; height: 18px; color: var(--code-muted); transition: color 0.14s var(--ease-apple); }
 .tools-item[aria-checked="true"] svg { color: var(--select-accent); }
-.tools-item strong { font-weight: 600; }
-.tools-item small { display: block; margin-top: 2px; color: var(--code-muted); font-size: 12.5px; line-height: 1.5; }
+.tools-item strong { font-weight: 600; font-size: 13.5px; }
+.tools-item small { display: block; margin-top: 1px; color: var(--code-muted); font-size: 12px; line-height: 1.45; }
 .tools-switch {
     display: block;
-    width: 42px;
-    height: 24px;
+    width: 38px;
+    height: 22px;
     border-radius: 999px;
     padding: 2px;
     background: color-mix(in srgb, var(--code-muted) 42%, transparent);
-    transition: background 0.2s var(--ease-apple);
+    transition: background 0.18s var(--ease-apple);
 }
 .tools-switch::before {
     content: '';
     display: block;
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
     border-radius: 50%;
     background: #fff;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 1px 1px rgba(0, 0, 0, 0.1);
 }
 html.theme0 [aria-checked="false"] .tools-switch { background: rgba(120, 120, 128, 0.28); }
 [aria-checked="true"] .tools-switch { background: var(--action-bg); }
-[aria-checked="true"] .tools-switch::before { transform: translateX(18px); }
-/* iOS 水滴弹性按压触感 */
-.tools-item:enabled:active .tools-switch::before { width: 24px; }
-.tools-item[aria-checked="true"]:enabled:active .tools-switch::before { transform: translateX(14px); }
-.tools-error { margin: 10px var(--dialog-padding); max-height: 30dvh; overflow: auto; }
+[aria-checked="true"] .tools-switch::before { transform: translateX(16px); }
+.tools-item:enabled:active .tools-switch::before { width: 21px; }
+.tools-item[aria-checked="true"]:enabled:active .tools-switch::before { transform: translateX(13px); }
+.tools-error { margin: 8px var(--dialog-padding); max-height: 30dvh; overflow: auto; }
 @media (prefers-reduced-motion: no-preference) {
-    .tools-switch::before { transition: transform .26s var(--ease-overshoot), width .16s var(--ease-apple); }
+    .tools-switch::before { transition: transform .22s var(--ease-spring), width .14s var(--ease-apple); }
 }
 @media (prefers-reduced-motion: reduce) {
     .tools-item, .tools-item svg, .tools-switch { transition: none; }
+}
+@media (max-width: 600px), (pointer: coarse) {
+    #tools-toggle-all { min-height: 36px; }
 }
 @media (max-width: 480px) {
     .tools-item { gap: 10px; }
