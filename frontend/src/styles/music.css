@@ -282,8 +282,6 @@
     margin-top: 0;
 }
 
-.music-card .music-notice { margin: 0.5rem 0 0; }
-
 /* --- 深色主题「晚风夜色」 --- */
 :root.theme4 .music-card {
     background: #202022;

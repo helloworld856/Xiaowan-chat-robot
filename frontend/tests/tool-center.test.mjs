@@ -29,7 +29,7 @@ function harness(t, {get, put} = {}) {
     const script = readFileSync(new URL('../src/ts/tools.ts', import.meta.url), 'utf8');
     const view = mountComponent(new URL('../src/components/ToolCenter.vue', import.meta.url), {
         imports: {'../ts/api.ts': api, '../ts/tools.ts': compileModule(script, {'./api.ts': api})},
-        props: {showAlert: message => alerts.push(message)},
+        props: {showAlert: (...args) => alerts.push(args)},
     });
     t.after(view.unmount);
     return {...view, alerts, saved, signOut() { generation++; view.session.reset(); }};
@@ -45,7 +45,7 @@ test('tool switches save by registered name and support disabling every tool', a
     app.act('tool-get_weather');
     await app.act('tool-form', 'submit');
     assert.deepEqual(app.saved, [{enabled: ['calculate', 'get_weather']}]);
-    assert.match(app.alerts[0], /已保存/);
+    assert.deepEqual(app.alerts[0], ['工具设置已保存。', 'success']);
     assert.equal(app.element('tool-center').open, false);
     await app.session.open();
     app.act('tools-toggle-all');
@@ -64,7 +64,8 @@ test('cancel drops the draft and failed save keeps the selection for retry', asy
     await app.act('tool-form', 'submit');
     assert.equal(app.element('tool-center').open, true);
     assert.equal(app.element('tool-calculate').props['aria-checked'], false);
-    assert.match(app.element('tool-center').text, /保存失败/);
+    assert.deepEqual(app.alerts, [['保存失败', 'error']]);
+    assert.doesNotMatch(app.element('tool-center').text, /保存失败/);
 });
 
 test('failed load cannot overwrite preferences and retry allows recovery', async t => {
@@ -80,10 +81,28 @@ test('failed load cannot overwrite preferences and retry allows recovery', async
     assert.equal(app.element('tools-save').props.disabled, true);
     await app.act('tool-form', 'submit');
     assert.deepEqual(app.saved, []);
-    await app.act('tools-retry');
-    assert.match(app.element('tool-center').text, /请重新选择/);
+    assert.deepEqual(app.alerts[0]?.slice(0, 2), ['读取失败', 'error']);
+    assert.doesNotMatch(app.element('tool-center').text, /读取失败/);
+    const retry = app.alerts[0][2];
+    assert.equal(retry.label, '重试');
+    await retry.run();
+    assert.deepEqual(app.alerts[1], ['请重新选择', 'warning']);
+    assert.doesNotMatch(app.element('tool-center').text, /请重新选择/);
+    assert.equal(app.element('tools-save').props.disabled, false);
     await app.act('tool-form', 'submit');
     assert.deepEqual(app.saved, [{enabled: []}]);
+});
+
+test('a dismissed read failure closes tool settings and cannot retry for another account', async t => {
+    let reads = 0;
+    const app = harness(t, {get: () => { reads++; throw new Error('工具加载失败'); }});
+    await app.session.open();
+    app.alerts[0][2].cancel();
+    assert.equal(app.element('tool-center').open, false);
+    await app.session.open();
+    app.signOut();
+    await app.alerts[1][2].run();
+    assert.equal(reads, 2);
 });
 
 test('signing out suppresses delayed save feedback and clears the draft', async t => {

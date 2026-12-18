@@ -9,6 +9,22 @@ const api = compileModule(fs.readFileSync(new URL('../src/ts/api.ts', import.met
     './sse.ts': sse,
 });
 
+test('long-term memory is requested separately and an empty string explicitly clears it', async t => {
+    const calls = [];
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        calls.push([url, options.method, options.body && JSON.parse(options.body)]);
+        return Response.json({text: ''});
+    });
+    await api.memoryAPI();
+    await api.memoryAPI('简短回答');
+    await api.memoryAPI('');
+    assert.deepEqual(calls, [
+        ['http://local-test/settings/memory', 'GET', undefined],
+        ['http://local-test/settings/memory', 'PUT', {text: '简短回答'}],
+        ['http://local-test/settings/memory', 'PUT', {text: ''}],
+    ]);
+});
+
 test('custom model address and case survive both connection-test and save requests', async t => {
     const calls = [];
     t.mock.method(globalThis, 'fetch', async (url, options) => {

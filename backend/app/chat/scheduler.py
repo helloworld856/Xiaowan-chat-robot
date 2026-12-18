@@ -13,7 +13,9 @@ from time import monotonic, perf_counter
 from typing import Any
 from uuid import uuid4
 
+from app.accounts.long_term_memory import memory_for_chat
 from app.accounts.models import User
+from app.accounts.paths import UserDataPaths
 from app.chat.errors import ChatNotStarted
 from app.chat.memory import ConversationMemory, ConversationNotFound
 from app.chat.progress import ChatCancelled, chat_cancel_context, check_cancelled
@@ -77,6 +79,7 @@ class AccountChat:
 class ChatSessions:
     def __init__(self, connection, *, personal_models: PersonalModelStore | None = None,
                  admin_model: AdminModelRuntime | None = None,
+                 user_data_paths: UserDataPaths | None = None,
                  usage_store=None,
                  compression_tokens: int = DEFAULT_COMPRESSION_TOKENS,
                  runner: Callable | None = None,
@@ -89,6 +92,7 @@ class ChatSessions:
         self._connection = connection
         self._personal_models = personal_models
         self._admin_model = admin_model
+        self._user_data_paths = user_data_paths
         self._usage_store = usage_store
         self._started_at = monotonic()
         self._max_running = max_running
@@ -537,6 +541,7 @@ class ChatSessions:
                 agents,
                 connection=self._connection,
                 user_id=user.id,
+                long_term_memory=memory_for_chat(self._user_data_paths, user.id) if self._user_data_paths else '',
                 emit=emit,
                 before_commit=before_commit,
                 compression_tokens=self._compression_tokens,

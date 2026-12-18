@@ -13,3 +13,16 @@ export const accountEntries = [
 ] as const;
 
 export const panelCommands = accountEntries.filter(entry => 'command' in entry);
+
+export const memoryCommand = {
+    key: 'memory', command: '/记住', hint: '查看或添加长期记忆',
+    icon: 'M6 3h12a2 2 0 0 1 2 2v16l-8-5-8 5V5a2 2 0 0 1 2-2Z M9 9h6m-3-3v6',
+} as const;
+
+// 单独输入指令时只打开编辑器，后面跟空格或冒号才附加草稿。
+export function memoryDraftFor(text: string): string | null {
+    if (!text.startsWith(memoryCommand.command)) return null;
+    const rest = text.slice(memoryCommand.command.length);
+    if (!rest) return '';
+    return /^[\s：:]/.test(rest) ? rest.slice(1).trim() : null;
+}

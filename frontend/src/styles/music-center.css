@@ -96,23 +96,16 @@
     transform: scale(0.94);
 }
 
-#music-mini .music-notice {
-    grid-column: 1 / -1;
-    margin: 0;
-    text-align: left;
-}
-
 #music-dialog {
-    --dialog-width: 432px;
-    --dialog-padding: clamp(14px, 3.5vw, 18px);
+    --dialog-width: 396px;
 }
 
 .music-panel {
     display: flex;
     flex-direction: column;
-    gap: 0.65rem;
-    padding: 13px var(--dialog-padding);
-    max-height: 32rem;
+    gap: 0.5rem;
+    padding: 10px var(--dialog-padding);
+    max-height: 29rem;
     font-size: 13.5px;
     overflow-y: auto;
 }
@@ -121,20 +114,20 @@
     display: flex;
     align-items: center;
     flex-shrink: 0;
-    gap: 0.4rem;
+    gap: 0.3rem;
 }
 
 .music-panel footer { justify-content: flex-end; flex-wrap: wrap; }
 .music-panel footer > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
 .music-panel :is(small, .music-empty, .music-status, footer > span) { color: var(--code-muted); }
 .music-panel .music-status { overflow-wrap: anywhere; font-size: 12.5px; }
-.music-panel .music-empty { padding: 1rem 0; text-align: center; }
+.music-panel .music-empty { padding: 0.75rem 0; text-align: center; }
 .music-panel .music-actions { flex-wrap: wrap; }
 .music-panel button:not(.ui-button) {
     flex: none;
     min-width: 32px;
     min-height: 32px;
-    padding: 4px 9px;
+    padding: 4px 7px;
     border: none;
     border-radius: 8px;
     background: transparent;
@@ -166,7 +159,7 @@
 }
 .music-items:empty { display: none; }
 
-.music-items li { padding-block: 0.25rem; }
+.music-items li { padding-block: 0.125rem; }
 .music-items li + li { border-top: 1px solid var(--code-border); }
 
 #music-dialog .music-item-name {
@@ -176,7 +169,7 @@
     text-align: left;
     color: var(--bot-text);
     overflow-wrap: anywhere;
-    padding: 0.24rem 0.3rem;
+    padding: 0.15rem 0.3rem;
 }
 
 .music-item-name small { display: block; font-size: 0.78rem; color: var(--code-muted); margin-top: 1px; }
@@ -192,7 +185,6 @@
     #music-mini button { min-width: 40px; min-height: 40px; }
     #music-mini .music-now { gap: 0.35rem; }
     #music-mini .music-meta { overflow: hidden; }
-    .music-panel { gap: 8px; }
     .music-panel button:not(.ui-button) { min-width: 40px; min-height: 44px; }
     .music-panel .music-items li { gap: 2px; }
     .music-card :is(.music-row, .music-single-main) { gap: 0.3rem; }

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import InlineNotice from './InlineNotice.vue';
-import type {ShowAlert} from '../ts/dialogs.ts';
+import {retryAction, type ShowAlert} from '../ts/dialogs.ts';
 import DialogHeader from './DialogHeader.vue';
 import {computed, ref} from 'vue';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration} from '../ts/api.ts';
@@ -11,11 +10,10 @@ const dialog = ref<HTMLDialogElement | null>(null);
 const tools = ref<ChatTool[]>([]);
 const loading = ref(false);
 const saving = ref(false);
-const error = ref('');
-const warning = ref('');
+const needsResave = ref(false);
 const enabled = computed(() => tools.value.filter(item => item.enabled).map(item => item.name));
 const allEnabled = computed(() => enabled.value.length === tools.value.length);
-const changed = computed(() => !!warning.value || tools.value.some(item => item.enabled !== initial.value.has(item.name)));
+const changed = computed(() => needsResave.value || tools.value.some(item => item.enabled !== initial.value.has(item.name)));
 const initial = ref(new Set<string>());
 let revision = 0;
 
@@ -31,7 +29,7 @@ function reset() {
     loading.value = saving.value = false;
     tools.value = [];
     initial.value = new Set();
-    warning.value = error.value = '';
+    needsResave.value = false;
 }
 
 async function request(selection?: string[]) {
@@ -40,21 +38,23 @@ async function request(selection?: string[]) {
     const current = () => id === revision && generation === getRequestGeneration();
     const pending = selection === undefined ? loading : saving;
     pending.value = true;
-    error.value = '';
     try {
         const settings = await toolsAPI(selection);
         if (!current()) return;
         if (selection === undefined) {
             tools.value = settings.tools.map(item => ({...item}));
             initial.value = new Set(enabled.value);
-            warning.value = settings.warning ?? '';
+            needsResave.value = Boolean(settings.warning);
+            if (settings.warning) props.showAlert(settings.warning, 'warning');
         } else {
             reset();
             props.showAlert('工具设置已保存。', 'success');
         }
     } catch (reason) {
         if (current() && !(reason instanceof AuthRequiredError || reason instanceof CancelledRequestError)) {
-            error.value = reason instanceof Error ? reason.message : '请求失败，请重试';
+            const message = reason instanceof Error ? reason.message : '请求失败，请重试';
+            if (selection === undefined) props.showAlert(message, 'error', retryAction(current, request, reset));
+            else props.showAlert(message, 'error');
         }
     } finally {
         if (current()) pending.value = false;
@@ -88,7 +88,6 @@ defineExpose({open, reset});
             <div class="tools-body">
                 <p v-if="loading" role="status" class="tools-status">正在读取工具设置…</p>
                 <template v-else-if="tools.length">
-                    <InlineNotice v-if="warning" kind="warning" class="tools-status">{{ warning }}</InlineNotice>
                     <div class="tools-summary">
                         <span aria-live="polite">已开启 {{ enabled.length }} / {{ tools.length }}</span>
                         <button id="tools-toggle-all" class="ui-link" type="button" :disabled="saving" @click="toggleAll">
@@ -107,10 +106,6 @@ defineExpose({open, reset});
                     </button>
                 </template>
             </div>
-            <InlineNotice v-if="error" kind="error" class="tools-error">
-                {{ error }}
-                <button v-if="!tools.length" id="tools-retry" class="ui-link" type="button" @click="request()">重试</button>
-            </InlineNotice>
             <footer class="dialog-actions">
                 <button type="button" id="tools-cancel" class="ui-button" :disabled="saving" @click="reset">取消</button>
                 <button type="submit" id="tools-save" class="ui-button ui-primary" :disabled="loading || saving || !changed">

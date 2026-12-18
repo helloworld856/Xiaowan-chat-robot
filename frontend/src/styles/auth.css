@@ -15,10 +15,10 @@
     background: var(--bg-gradient);
 }
 .login-card {
-    width: min(100%, 380px);
+    width: min(100%, 348px);
     flex-shrink: 0;
     margin: auto;
-    padding: 32px 30px;
+    padding: 26px 24px;
     background: color-mix(in srgb, var(--setting-bg) 88%, transparent);
     backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
@@ -35,14 +35,14 @@
 @media (prefers-reduced-motion: reduce) {
     .login-card { animation: none; }
 }
-.login-heading { margin-bottom: 28px; }
-.login-heading h1 { font-size: 24px; line-height: 1.3; font-weight: 650; letter-spacing: -0.025em; }
-.login-fields { display: grid; gap: 18px; }
-.login-field { display: grid; gap: 7px; }
+.login-heading { margin-bottom: 20px; }
+.login-heading h1 { font-size: 22px; line-height: 1.3; font-weight: 650; letter-spacing: -0.025em; }
+.login-fields { display: grid; gap: 14px; }
+.login-field { display: grid; gap: 6px; }
 .login-field label { font-size: 13.5px; line-height: 1.4; font-weight: 500; color: var(--menu-text); }
-.login-primary { width: 100%; margin-top: 24px; min-height: 42px; font-weight: 600; }
-.login-switch { display: block; margin: 10px auto -6px; }
+.login-primary { width: 100%; margin-top: 20px; min-height: 40px; font-weight: 600; }
+.login-switch { display: block; margin: 6px auto -6px; }
 @media (max-width: 480px) {
-    #login-screen { padding: 16px; }
-    .login-card { padding: 24px 20px; border-radius: 18px; }
+    #login-screen { padding: 20px; }
+    .login-card { padding: 20px 18px; }
 }

@@ -92,6 +92,7 @@ function startupHarness(t, loadPersona = async () => persona, savedPreferences =
             }))},
             './components/SettingsDialog.vue': {__esModule: true, default: component('test-settings', emit => ({
                 async load() { calls.push('settings'); emit('preferences-change', savedPreferences); },
+                openMemory(note) { calls.push(['memory', note]); },
                 ...panel('settings'),
             }))},
             './composables/useSession.ts': {useSession(options) {
@@ -131,6 +132,20 @@ test('only exact panel commands open a dialog locally and effects still work', a
     assert.deepEqual(app.calls, ['music', 'tools', 'usage', 'settings']);
 });
 
+test('the memory command opens a local draft and leaves ordinary chat alone', async t => {
+    const app = startupHarness(t);
+    await app.login();
+    await nextTick();
+    app.calls.length = 0;
+    const handle = app.element('test-chat').props['handle-command'];
+    assert.equal(handle('/记住'), true);
+    assert.equal(handle('/记住  我喜欢面食'), true);
+    assert.equal(handle('/记住：不吃辣'), true);
+    assert.equal(handle('/记住我'), false);
+    assert.equal(handle('记住这个例子'), false);
+    assert.deepEqual(app.calls, [['memory', ''], ['memory', '我喜欢面食'], ['memory', '不吃辣']]);
+});
+
 test('an account can disable local slash commands without disabling spoken effects', async t => {
     const app = startupHarness(t, undefined, {...preferences, quick_commands: false});
     await app.login();
@@ -138,6 +153,7 @@ test('an account can disable local slash commands without disabling spoken effec
     const chat = app.element('test-chat').props;
     assert.equal(chat['quick-commands'], false);
     assert.equal(chat['handle-command']('/歌单'), false);
+    assert.equal(chat['handle-command']('/记住 我喜欢面食'), false);
     assert.equal(chat['handle-command']('/烟花'), false);
     assert.equal(chat['handle-command']('小晚，放烟花'), true);
     app.logout();

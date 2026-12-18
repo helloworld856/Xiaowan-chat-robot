@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import ChatComposer from './ChatComposer.vue';
+import ChatGreeting from './ChatGreeting.vue';
 import ChatMessagePart from './ChatMessagePart.vue';
 import MessageActions from './MessageActions.vue';
-import ChatNotice from './ChatNotice.vue';
-import {useChat, type ChatTurn} from '../composables/useChat.ts';
+import {useChat} from '../composables/useChat.ts';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import type {ProfileInfo} from '../ts/api.ts';
 import {formatChatTimestamp, parseQuotedMessage, shouldShowTimeDivider} from '../ts/chat_format.ts';
@@ -54,6 +54,8 @@ const activeBubble = ref('');
 const copiedBubble = ref('');
 const showBottomButton = ref(false);
 const viewRevision = ref(0);
+// 每次打开应用随机选一句，新建对话时随视图轮换，输入和重绘不改变问候语。
+const greetingStart = Math.floor(Math.random() * 4);
 const composerRevision = ref(0);
 
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -67,7 +69,8 @@ const musicPlayer = useMusicPlayer();
 const chatState = useChat({
     onLocalCommand: text => props.handleCommand?.(text) ?? false,
     canSend: () => props.ready && !props.clearingHistory,
-    showAlert: (message, kind) => props.showAlert(message, kind),
+    showAlert: (...args) => props.showAlert(...args),
+    focusComposer: () => composer.value?.focus(),
     confirmAction: options => props.confirmAction ? props.confirmAction(options) : Promise.resolve(''),
     onBusyChange: value => emit('busy-change', value),
     onMusicAction: command => musicPlayer.applyMusicAction(command),
@@ -85,9 +88,8 @@ const {
     busy,
     isTyping,
     draft,
-    draftError,
     sendMessage,
-    activateFailure,
+    showFailure,
     loadConversations,
     startNewConversation,
     selectConversation,
@@ -271,17 +273,6 @@ function quoteBubble(speaker: string, text: string) {
     if (!text) return;
     chatState.setQuote?.(speaker, text);
     activeBubble.value = '';
-    void nextTick(() => composer.value?.focus?.());
-}
-
-function handleNoticeAction(turn: ChatTurn) {
-    if (locked.value) return;
-    // 只有后端确认尚未开始处理的消息才能直接重发，避免重复执行工具。
-    if (turn.failure?.retryable) return activateFailure(turn);
-    if (draft.value || quote.value) return;
-    const parsed = parseQuotedMessage(turn.user);
-    draft.value = parsed.body;
-    quote.value = parsed.quote;
     void nextTick(() => composer.value?.focus?.());
 }
 
@@ -588,15 +579,10 @@ defineExpose({loadConversations, clearHistory, reset});
                     @pointerdown="stopAutoScroll" @keydown="stopAutoScroll" @click="onChatBoxClick">
                     <div v-if="loadingConversation && turns.length === 0" id="chat-loading-turns"
                         class="chat-empty-state" role="status">
-                        <p class="chat-empty-subtitle">正在加载会话…</p>
+                        <p class="chat-loading-text">正在加载会话…</p>
                     </div>
-                    <div v-else-if="turns.length === 0 && !isTyping" id="chat-empty-state" class="chat-empty-state">
-                        <div v-if="botAvatar" class="chat-empty-avatar">
-                            <img :src="botAvatar" alt="">
-                        </div>
-                        <h1 id="chat-empty-title" class="chat-empty-title">{{ botName }}</h1>
-                        <p class="chat-empty-subtitle">我在呢，今天想聊点什么？</p>
-                    </div>
+                    <ChatGreeting v-else-if="ready && turns.length === 0 && !isTyping"
+                        :nickname="profile?.nickname" :bot-avatar="botAvatar" :sequence="greetingStart + viewRevision" />
 
                     <button v-if="hasMoreTurns" id="load-older-turns" type="button"
                         :disabled="loadingOlderTurns || loadingConversation" @click="loadEarlierMessages">
@@ -619,6 +605,7 @@ defineExpose({loadConversations, clearHistory, reset});
                                 </div>
                                 <MessageActions :bubble-id="userBubbleId(turn.id)" label="消息操作"
                                     :copied="copiedBubble === userBubbleId(turn.id)" :locked="locked"
+                                    :failed="!!(turn.failure || turn.streamError)" @failure="showFailure(turn)"
                                     @copy="copyBubbleText(userBubbleId(turn.id), parsedUser.body)"
                                     @quote="quoteBubble(userName, parsedUser.body)"/>
                             </div>
@@ -651,15 +638,8 @@ defineExpose({loadConversations, clearHistory, reset});
                                 </div>
                             </div>
                         </div>
-                        <ChatNotice v-if="turn.streamError || turn.failure" :id="`chat-error-${turn.id}`"
-                            :message="turn.failure?.message || (turn.parts.length ? '回复在这里中断了' : '这次没能收到回复')"
-                            :detail="turn.streamError" :disabled="locked"
-                            :action="turn.failure?.retryable ? '重新发送' : draft || quote ? undefined : '重新编辑'"
-                            @action="handleNoticeAction(turn)" @expand="scrollAfterRender(false)" />
                     </template>
 
-                    <ChatNotice v-if="draftError" id="chat-draft-error" message="没能收到回复，消息已放回输入框"
-                        :detail="draftError" @expand="scrollAfterRender(false)" />
                     <div v-if="isTyping" id="chat-typing" class="assistant_message" role="status">
                         <div class="assistant_bag">
                             <div class="assistant_avatar"><img :src="botAvatar" alt=""></div>

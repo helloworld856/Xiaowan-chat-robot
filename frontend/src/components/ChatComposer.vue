@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from 'vue';
-import {panelCommands} from '../ts/account_menu.ts';
+import {memoryCommand, memoryDraftFor, panelCommands} from '../ts/account_menu.ts';
 import {effectCommands} from '../ts/scenes.ts';
 import {shouldSendMessage} from '../ts/preferences.ts';
 import type {Preferences} from '../ts/preferences.ts';
@@ -26,7 +26,7 @@ const composing = ref(false);
 const toggleLabel = computed(() => expanded.value ? '收起输入框' : '展开输入框');
 let observer: ResizeObserver | undefined;
 
-const commands = [...effectCommands, ...panelCommands];
+const commands = [...effectCommands, memoryCommand, ...panelCommands];
 const commandList = ref<HTMLElement | null>(null);
 const suggest = ref(false);
 const selected = ref(0);
@@ -36,6 +36,7 @@ const matches = computed(() => {
     return commands.filter(item => item.command.startsWith(draft.value));
 });
 const activeCommand = computed(() => matches.value[selected.value]);
+const isMemoryCommand = computed(() => props.quickCommands && !props.quote && memoryDraftFor(draft.value.trim()) !== null);
 
 function showSuggestions() {
     suggest.value = true;
@@ -175,7 +176,7 @@ defineExpose({focus});
             :disabled="locked && !cancellable" :aria-label="cancellable ? '停止生成' : undefined"
             @pointerdown="activeCommand && preserveInputFocus($event)"
             @click="onPrimaryAction">
-            {{ cancellable ? '停止' : locked ? '等待中' : activeCommand ? '执行' : '发送' }}
+            {{ cancellable ? '停止' : locked ? '等待中' : activeCommand || isMemoryCommand ? '执行' : '发送' }}
         </button>
     </div>
 </template>

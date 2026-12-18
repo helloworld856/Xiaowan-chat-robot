@@ -1,15 +1,14 @@
 /* ========== 工具管理中心紧凑弹窗 ========== */
 #tool-center {
-    --dialog-width: 416px;
-    --dialog-padding: clamp(14px, 3.5vw, 18px);
+    --dialog-width: 384px;
 }
 #tool-form { display: flex; flex-direction: column; min-height: 0; }
-.tools-body { padding: 6px var(--dialog-padding) 12px; font-size: 13.5px; overflow-y: auto; overscroll-behavior: contain; }
-#tool-center .dialog-actions { padding: 11px var(--dialog-padding); }
+.tools-body { padding: 4px var(--dialog-padding) 8px; font-size: 13.5px; overflow-y: auto; overscroll-behavior: contain; }
+#tool-center .dialog-actions { padding: 9px var(--dialog-padding); }
 .tools-summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-bottom: 4px; }
 p.tools-status, .tools-summary { color: var(--code-muted); font-size: 12.5px; line-height: 1.5; }
 .tools-status { margin-top: 12px; }
-.tools-summary { border-bottom: 1px solid var(--code-border); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.tools-summary { border-bottom: 1px solid var(--code-border); margin-bottom: 2px; font-variant-numeric: tabular-nums; }
 #tools-toggle-all { min-height: 28px; padding: 2px 6px; font-size: 12.5px; }
 .tools-item:enabled:hover { background: var(--menu-hover); }
 .tools-item {
@@ -22,10 +21,10 @@ p.tools-status, .tools-summary { color: var(--code-muted); font-size: 12.5px; li
     display: grid;
     grid-template-columns: 20px 1fr 38px;
     align-items: center;
-    gap: 11px;
+    gap: 9px;
     width: calc(100% + 12px);
     margin: 2px -6px;
-    padding: 8px 9px;
+    padding: 6px 8px;
     text-align: left;
     overflow-wrap: anywhere;
     transition: background 0.14s var(--ease-apple);
@@ -33,14 +32,10 @@ p.tools-status, .tools-summary { color: var(--code-muted); font-size: 12.5px; li
 .tools-item svg { width: 18px; height: 18px; color: var(--code-muted); transition: color 0.14s var(--ease-apple); }
 .tools-item[aria-checked="true"] svg { color: var(--select-accent); }
 .tools-item strong { font-weight: 600; font-size: 13.5px; }
-.tools-item small { display: block; margin-top: 1px; color: var(--code-muted); font-size: 12px; line-height: 1.45; }
-.tools-error { margin: 8px var(--dialog-padding); max-height: 30dvh; overflow: auto; }
+.tools-item small { display: block; margin-top: 1px; color: var(--code-muted); font-size: 12px; line-height: 1.45; text-wrap: balance; }
 @media (prefers-reduced-motion: reduce) {
     .tools-item, .tools-item svg { transition: none; }
 }
 @media (max-width: 600px), (pointer: coarse) {
     #tools-toggle-all { min-height: 36px; }
-}
-@media (max-width: 480px) {
-    .tools-item { gap: 10px; }
 }

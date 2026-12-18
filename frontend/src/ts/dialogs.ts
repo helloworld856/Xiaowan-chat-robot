@@ -1,5 +1,19 @@
 export type FeedbackKind = 'info' | 'success' | 'validation' | 'warning' | 'error';
-export type ShowAlert = (message: string, kind?: FeedbackKind) => void;
+export interface AlertAction {
+    label: string;
+    run: () => void;
+    cancel?: () => void;
+}
+export type ShowAlert = (message: string, kind?: FeedbackKind, action?: AlertAction) => void;
+
+// 提示可能排队显示，执行时再次检查所属的窗口和账号。
+export function retryAction(current: () => boolean, retry: () => void, cancel: () => void): AlertAction {
+    return {
+        label: '重试',
+        run: () => { if (current()) return retry(); },
+        cancel: () => { if (current()) cancel(); },
+    };
+}
 
 export interface ConfirmOptions {
     title: string;

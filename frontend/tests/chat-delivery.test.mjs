@@ -38,6 +38,7 @@ function createChatHarness({
 } = {}) {
     let generation = 0;
     const alerts = [];
+    const alertActions = [];
     const locks = [];
     const mod = compileModule(useChatSource, {
         '../ts/api.ts': {
@@ -59,7 +60,10 @@ function createChatHarness({
     const state = mod.useChat({
         onLocalCommand,
         canSend: () => true,
-        showAlert: msg => alerts.push(msg),
+        showAlert: (msg, kind, action) => {
+            alerts.push(msg);
+            alertActions.push(action);
+        },
         confirmAction,
         getMusicState,
         onBusyChange: val => locks.push(val),
@@ -69,6 +73,7 @@ function createChatHarness({
         ...state,
         mod,
         alerts,
+        alertActions,
         locks,
         nextAccount() {
             generation++;
@@ -368,7 +373,11 @@ test('pending tokens survive an unexpected transport failure', async t => {
     assert.equal(frames.size, 0);
     assert.equal(app.turns.value[0].answer, '部分回答');
     assert.equal(app.turns.value[0].streamError, '连接中断');
-    assert.deepEqual(app.alerts, []);
+    assert.match(app.alerts[0], /回复在这里中断了.*连接中断/s);
+    assert.equal(app.alertActions[0].label, '重新编辑');
+    app.draft.value = '新草稿';
+    app.alertActions[0].run();
+    assert.equal(app.draft.value, '新草稿');
 });
 
 test('a failed reply without tokens releases the composer and reports the interruption only once', async () => {
@@ -380,19 +389,47 @@ test('a failed reply without tokens releases the composer and reports the interr
     assert.deepEqual(app.turns.value[0].parts, []);
     assert.equal(app.isTyping.value, false);
     assert.equal(app.busy.value, false);
-    assert.deepEqual(app.alerts, []);
+    assert.equal(app.alerts.length, 1);
+    assert.match(app.alerts[0], /没能收到回复.*AI 处理失败/s);
+    assert.equal(app.alertActions[0].label, '重新编辑');
+    app.nextAccount();
+    app.alertActions[0].run();
+    assert.equal(app.draft.value, '');
 });
 
-test('a disconnected request before any output leaves a notice with the restored draft only in this chat', async () => {
+test('a disconnected request restores the draft and explains it once in an alert', async () => {
     const {app, reject, pending} = startStream();
     reject(new TypeError('Failed to fetch'));
     await pending;
     assert.equal(app.draft.value, '问0');
     assert.deepEqual(app.turns.value, []);
-    assert.deepEqual(app.alerts, []);
-    assert.equal(app.draftError.value, 'Failed to fetch');
+    assert.match(app.alerts[0], /消息已放回输入框.*Failed to fetch/s);
+    assert.equal(app.alertActions[0], undefined);
     await app.selectConversation(42);
-    assert.equal(app.draftError.value, '');
+    assert.equal(app.alerts.length, 1);
+});
+
+test('reopening an interrupted reply alert restores the original message and quote only on explicit edit', async () => {
+    const app = createChatHarness({
+        async chatStreamAPI(text, id, options) {
+            options.onEvent({event: 'error', data: {message: '连接中断'}});
+        },
+    });
+    app.quote.value = {speaker: '小晚', text: '晚安'};
+    app.draft.value = '明天见';
+    await app.sendMessage();
+    assert.equal(app.draft.value, '');
+    assert.equal(app.quote.value, null);
+    const turn = app.turns.value[0];
+    app.showFailure(turn);
+    assert.equal(app.alerts[1], app.alerts[0]);
+    assert.equal(app.alertActions[1].label, '重新编辑');
+    app.alertActions[1].run();
+    assert.equal(app.draft.value, '明天见');
+    assert.deepEqual(app.quote.value, {speaker: '小晚', text: '晚安'});
+    app.showFailure(turn);
+    assert.equal(app.alertActions[2], undefined);
+    assert.equal(app.turns.value.length, 1);
 });
 
 test('tokens render once per frame and flush before tools and stream errors', async t => {
@@ -469,7 +506,7 @@ test('the chat limit counts Unicode characters and preserves an oversized draft'
     assert.deepEqual(sent, [valid]);
 });
 
-test('retryable ChatNotStartedError resends on activateFailure, while permanent rejection never resends', async () => {
+test('the error dialog offers resend only for a retryable ChatNotStartedError', async () => {
     const sent = [];
     const missingKeyMsg = '请先在设置中配置个人模型和 API Key';
     const app = createChatHarness({
@@ -502,23 +539,37 @@ test('retryable ChatNotStartedError resends on activateFailure, while permanent 
     const firstTurn = app.turns.value[0];
     assert.equal(firstTurn.failure.retryable, true);
     assert.equal(firstTurn.failure.message, missingKeyMsg);
-    assert.deepEqual(app.alerts, []);
+    assert.deepEqual(app.alerts, [missingKeyMsg]);
+    assert.equal(app.alertActions[0].label, '重新发送');
 
     app.draft.value = '保留的新草稿';
-    await app.activateFailure(firstTurn);
+    await app.alertActions[0].run();
     assert.equal(firstTurn.failure, undefined);
     assert.equal(firstTurn.answer, '配置成功回复');
     assert.equal(app.draft.value, '保留的新草稿');
     assert.deepEqual(sent, ['首条消息', '首条消息']);
 
-    // 不可重试的错误在消息旁说明原因，不重新请求或弹窗。
+    // 永久拒绝只允许恢复编辑，不直接重发。
     await app.sendMessage();
     const permanentTurn = app.turns.value[1];
     assert.equal(permanentTurn.failure.retryable, false);
-    await app.activateFailure(permanentTurn);
+    assert.equal(app.alertActions[1].label, '重新编辑');
+    await app.alertActions[1].run();
     assert.equal(sent.length, 3);
+    assert.equal(app.draft.value, '保留的新草稿');
     assert.equal(permanentTurn.failure.message, '会话不存在或已删除');
-    assert.deepEqual(app.alerts, []);
+    assert.deepEqual(app.alerts, [missingKeyMsg, '会话不存在或已删除']);
+});
+
+test('a rejected message without a server explanation still gets a readable alert', async () => {
+    const app = createChatHarness({
+        async chatStreamAPI() { throw new ChatNotStartedError('', true); },
+    });
+    app.draft.value = '你好';
+    await app.sendMessage();
+    assert.match(app.alerts[0], /未发送/);
+    assert.doesNotMatch(app.alerts[0], /undefined/);
+    assert.equal(app.alertActions[0].label, '重新发送');
 });
 
 test('stream error event marks running tools failed, and unsaved done alerts user', async () => {
@@ -546,12 +597,13 @@ test('stream error event marks running tools failed, and unsaved done alerts use
     await app.sendMessage();
     assert.equal(app.turns.value[0].streamError, '上游模型连接中断');
     assert.equal(app.turns.value[0].parts[0].status, 'error');
-    assert.deepEqual(app.alerts, []);
+    assert.match(app.alerts[0], /上游模型连接中断/);
+    assert.equal(app.alertActions[0].label, '重新编辑');
 
     app.draft.value = '第二问';
     await app.sendMessage();
     assert.equal(app.turns.value[1].answer, '临时回复');
-    assert.match(app.alerts[0], /未保存/);
+    assert.match(app.alerts[1], /未保存/);
 });
 
 test('paging prepends earlier turns once, preserving visible turns and scroll position', async () => {
@@ -783,7 +835,6 @@ test('inline conversation rename ignores Enter during IME composition and submit
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
-            './ChatNotice.vue': {__esModule: true, default: {render: () => null}},
             './ChatMessagePart.vue': {__esModule: true, default: {render: () => null}},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
             '../composables/useChat.ts': {
@@ -805,7 +856,6 @@ test('inline conversation rename ignores Enter during IME composition and submit
                     deleteConversation: async () => true,
                     sendMessage: async () => {},
                     cancelSend() {},
-                    activateFailure: async () => {},
                     clearHistory() {},
                     reset() {},
                 }),
@@ -855,7 +905,6 @@ test('Escape in a modal leaves the conversation sidebar open', async t => {
     app = mountComponent(new URL('../src/components/ChatWorkspace.vue', import.meta.url), {
         imports: {
             './ChatComposer.vue': {__esModule: true, default: {render: () => null}},
-            './ChatNotice.vue': {__esModule: true, default: {render: () => null}},
             './ChatMessagePart.vue': {__esModule: true, default: {render: () => null}},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({applyMusicAction() {}})},
             '../composables/useChat.ts': {
@@ -876,7 +925,6 @@ test('Escape in a modal leaves the conversation sidebar open', async t => {
                     deleteConversation: async () => true,
                     sendMessage: async () => {},
                     cancelSend() {},
-                    activateFailure: async () => {},
                     clearHistory() {},
                     reset() {},
                 }),

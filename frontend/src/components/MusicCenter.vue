@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import InlineNotice from './InlineNotice.vue';
 import DialogHeader from './DialogHeader.vue';
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
-import {openDialog, resetDialog} from '../ts/dialogs.ts';
+import {openDialog, resetDialog, retryAction} from '../ts/dialogs.ts';
 import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import {formatDurationSeconds} from '../ts/music.ts';
 import type {MusicTrack} from '../ts/music.ts';
@@ -31,7 +30,6 @@ const offset = ref(0);
 const total = ref(0);
 const pending = ref<'read' | 'write' | null>(null);
 const busy = computed(() => pending.value !== null);
-const status = ref('');
 let generation = 0;
 
 const heading = computed(() => {
@@ -47,7 +45,7 @@ function reset() {
     loaded.value = false;
     incoming.value = [];
     draft.value = null;
-    suggestedTitle.value = query.value = status.value = brokenCover.value = '';
+    suggestedTitle.value = query.value = brokenCover.value = '';
     results.value = [];
     total.value = offset.value = 0;
     pending.value = null;
@@ -59,13 +57,19 @@ async function run<T>(operation: 'read' | 'write', request: () => Promise<T>, ap
     if (busy.value) return;
     const token = generation;
     pending.value = operation;
-    status.value = '';
     try {
         const value = await request();
         if (token === generation) apply(value);
     } catch (error) {
-        if (token === generation) props.showAlert(error instanceof Error && error.message
-            ? error.message : '操作失败，请稍后重试', 'error');
+        if (token !== generation) return;
+        const message = error instanceof Error && error.message ? error.message : '操作失败，请稍后重试';
+        if (operation === 'read') {
+            props.showAlert(message, 'error', retryAction(
+                () => token === generation, () => run(operation, request, apply), page.value === 'library' ? back : reset,
+            ));
+        } else {
+            props.showAlert(message, 'error');
+        }
     } finally {
         if (token === generation) pending.value = null;
     }
@@ -91,6 +95,11 @@ watch(player.playlistRequest, track => {
     }
 });
 
+// 播放器由所有聊天卡片共享，同一次播放失败只在这里提示。
+watch(notice, message => {
+    if (message) props.showAlert(message, 'warning');
+}, {flush: 'sync'});
+
 function addTracks(tracks: MusicTrack[]) {
     const item = draft.value!;
     const ids = new Set(item.track_ids);
@@ -107,7 +116,6 @@ function edit(item?: Playlist) {
         id: '', title: suggestedTitle.value, revision: 0, track_ids: [], tracks: [],
     };
     addTracks(incoming.value);
-    status.value = '';
     page.value = 'edit';
 }
 
@@ -121,7 +129,7 @@ function save() {
     return run('write', () => savePlaylist(item), saved => {
         playlists.value = [saved, ...playlists.value.filter(entry => entry.id !== saved.id)];
         page.value = 'lists';
-        status.value = `已保存「${saved.title}」`;
+        props.showAlert(`已保存「${saved.title}」`, 'success');
         incoming.value = [];
         suggestedTitle.value = '';
         draft.value = null;
@@ -137,7 +145,7 @@ async function remove(item: Playlist) {
     if (confirmed === null || token !== generation) return;
     await run('write', () => deletePlaylist(item), () => {
         playlists.value = playlists.value.filter(entry => entry.id !== item.id);
-        status.value = '已删除歌单';
+        props.showAlert('已删除歌单', 'success');
     });
 }
 
@@ -169,7 +177,6 @@ function back() {
         page.value = 'lists';
         draft.value = null;
     }
-    status.value = '';
 }
 
 function valueOfInput(event: Event) {
@@ -208,7 +215,6 @@ defineExpose({open, reset});
         </div>
         <button id="music-dismiss" type="button" aria-label="关闭播放器" title="关闭播放器"
             @click="player.clearQueue">×</button>
-        <InlineNotice v-if="notice" class="music-notice" kind="warning">{{ notice }}</InlineNotice>
     </section>
 
     <dialog ref="dialog" id="music-dialog" class="app-dialog" aria-labelledby="music-heading" :aria-busy="busy"
@@ -222,16 +228,12 @@ defineExpose({open, reset});
         </DialogHeader>
         <div class="music-panel">
             <p v-if="busy" class="music-status" role="status">{{ pending === 'write' ? '正在提交…' : '正在读取…' }}</p>
-            <InlineNotice v-else-if="status" kind="success">{{ status }}</InlineNotice>
             <template v-if="page === 'lists'">
                 <div v-if="loaded" class="music-actions">
                     <button id="playlist-new" class="ui-button ui-primary" type="button" :disabled="busy"
                         @click="edit()">＋ 新建歌单</button>
                 </div>
-                <p v-if="!busy && !loaded" class="music-empty">
-                    未能读取歌单。<button id="playlist-retry" type="button" @click="open(incoming, suggestedTitle)">重试</button>
-                </p>
-                <p v-else-if="incoming.length" class="music-status">
+                <p v-if="incoming.length" class="music-status">
                     将{{ incoming.length === 1 ? `《${incoming[0].title}》` : ` ${incoming.length} 首歌` }}加入新歌单或已有歌单，重复曲目自动跳过。
                 </p>
                 <p v-else-if="loaded && !playlists.length" class="music-empty">还没有歌单。新建后可从本地曲库或聊天卡片添加歌曲。</p>

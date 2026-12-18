@@ -34,6 +34,7 @@ interface ChatOptions {
     onMusicAction?: (command: MusicPlayerCommand) => void;
     getMusicState?: () => MusicPlayerState;
     scrollAfterRender: (forceBottom: boolean) => void;
+    focusComposer?: () => void;
 }
 
 interface ActiveTurnControl {
@@ -136,7 +137,6 @@ export function useChat(options: ChatOptions) {
     const deletingConversation = ref(false);
     const turns = ref<ChatTurn[]>([]);
     const draft = ref('');
-    const draftError = ref('');
     const quote = ref<QuoteDraft | null>(null);
     const drafts = new Map<number | null, {text: string; quote: QuoteDraft | null}>();
     const busy = ref(false);
@@ -196,7 +196,6 @@ export function useChat(options: ChatOptions) {
     }
 
     function showConversation(id: number | null, history: ChatTurn[] = [], hasMore = false) {
-        draftError.value = '';
         const previous = currentConversationId.value;
         if (previous !== id) {
             // 只缓存离开的会话。null 是尚未创建的新会话，首次保存时输入框随会话一起保留。
@@ -409,7 +408,6 @@ export function useChat(options: ChatOptions) {
             },
         };
         activeControl = control;
-        draftError.value = '';
         turn.failure = undefined;
         turn.streamError = undefined;
         turn.parts = [];
@@ -562,7 +560,7 @@ export function useChat(options: ChatOptions) {
                         markStreamError(message);
                     } else {
                         removeAndRestore();
-                        draftError.value = message;
+                        options.showAlert(`没能收到回复，消息已放回输入框。\n${message}`, 'error');
                         options.scrollAfterRender(false);
                     }
                 }
@@ -581,6 +579,7 @@ export function useChat(options: ChatOptions) {
             if (isCurrent()) {
                 isTyping.value = false;
                 setBusy(false);
+                if (turn.failure || turn.streamError) showFailure(turn);
             }
         }
     }
@@ -630,15 +629,38 @@ export function useChat(options: ChatOptions) {
         }
     }
 
-    async function activateFailure(turn: ChatTurn) {
-        if (!turn.failure?.retryable || !turns.value.includes(turn)) return;
-        if (busy.value || loadingConversation.value || deletingConversation.value || !options.canSend()) return;
+    function showFailure(turn: ChatTurn) {
+        if (!turn.failure && !turn.streamError) return;
+        const message = turn.failure
+            ? turn.failure.message.trim() || '消息尚未发送。'
+            : `${turn.parts.length ? '回复在这里中断了' : '这次没能收到回复'}。\n${turn.streamError}`;
+        const retry = turn.failure?.retryable === true;
+        if (!retry && (draft.value || quote.value)) {
+            options.showAlert(message, 'error');
+            return;
+        }
 
-        turn.failure = undefined;
-        turn.createdAt = Date.now();
-        turns.value = turns.value.filter(entry => entry !== turn);
-        turns.value.push(turn);
-        await submitMessage(turn);
+        const current = currentViewOperation();
+        options.showAlert(message, 'error', {
+            label: retry ? '重新发送' : '重新编辑',
+            run() {
+                if (!current() || !turns.value.includes(turn) || busy.value || loadingConversation.value ||
+                    deletingConversation.value || !options.canSend()) return;
+                // 仅在后端确认尚未开始处理时允许重发，避免重复执行工具。
+                if (retry) {
+                    if (!turn.failure?.retryable) return;
+                    turn.createdAt = Date.now();
+                    turns.value = turns.value.filter(entry => entry !== turn);
+                    turns.value.push(turn);
+                    return submitMessage(turn);
+                }
+                if (draft.value || quote.value) return;
+                const parsed = unwrapQuote(turn.user);
+                draft.value = parsed.body;
+                quote.value = parsed.quote;
+                void nextTick(() => options.focusComposer?.());
+            },
+        });
     }
 
     function clearHistory() {
@@ -672,7 +694,6 @@ export function useChat(options: ChatOptions) {
         deletingConversation,
         turns,
         draft,
-        draftError,
         quote,
         busy,
         cancellable,
@@ -687,7 +708,7 @@ export function useChat(options: ChatOptions) {
         deleteConversation,
         sendMessage,
         cancelSend,
-        activateFailure,
+        showFailure,
         clearHistory,
         reset,
     };

@@ -82,7 +82,7 @@ defineExpose({restoreFocus});
         <!-- 输入框只随自身绑定值更新，避免其他状态的重新渲染清除自动填充。 -->
         <form id="login-form" class="login-card" method="post" novalidate :hidden="registrationOpen" @submit.prevent="submitLogin">
             <header class="login-heading">
-                <h1 id="login-title">登录小晚</h1>
+                <h1 id="login-title">登录</h1>
             </header>
             <div class="login-fields">
                 <div class="login-field">

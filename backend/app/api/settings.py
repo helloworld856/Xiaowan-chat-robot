@@ -4,6 +4,7 @@ import pymysql
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.accounts.long_term_memory import LongTermMemory, read_memory, save_memory
 from app.accounts.preferences import Preferences
 from app.llm.catalog import ModelAdapter, ModelMerchant
 from app.llm.schemas import DEFAULT_AGENT_TEMPERATURE, ModelSettings
@@ -156,3 +157,22 @@ def save_settings(preferences: Preferences, request: Request):
     except (OSError, ValueError, pymysql.MySQLError) as error:
         log_event('preferences_save_failed', level=WARNING, error=type(error).__name__)
         raise HTTPException(500, '无法确认偏好是否保存，请重试') from None
+
+
+@router.get('/settings/memory')
+def get_long_term_memory(request: Request) -> LongTermMemory:
+    try:
+        return read_memory(request.app.state.user_data_paths, request.state.user.id)
+    except (OSError, ValueError) as error:
+        log_event('memory_read_failed', level=WARNING, error=type(error).__name__)
+        raise HTTPException(500, '读取长期记忆失败，请稍后重试') from None
+
+
+@router.put('/settings/memory')
+def save_long_term_memory(memory: LongTermMemory, request: Request) -> LongTermMemory:
+    try:
+        save_memory(request.app.state.user_data_paths, request.state.user.id, memory)
+        return memory
+    except (OSError, ValueError) as error:
+        log_event('memory_save_failed', level=WARNING, error=type(error).__name__)
+        raise HTTPException(500, '保存长期记忆失败，请重试') from None

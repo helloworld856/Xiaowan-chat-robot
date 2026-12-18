@@ -29,6 +29,39 @@ test('queued alerts keep the title, icon and text together across dismissal', as
     assert.equal(view.element('alert-window-container').open, false);
 });
 
+test('alert actions stay with their message, run once after closing and never run after reset', async t => {
+    const view = mountComponent(new URL('AppDialogs.vue', components), {imports: {'../ts/dialogs.ts': dialogs}});
+    t.after(view.unmount);
+    const events = [];
+    const action = {
+        label: '重试',
+        run: () => events.push(['retry', view.element('alert-window-container').open]),
+        cancel: () => events.push(['cancel']),
+    };
+    view.session.showAlert('读取失败', 'error', action);
+    view.session.showAlert('已保存', 'success');
+    await nextTick();
+    assert.equal(view.element('alert-window-action').text, '重试');
+    assert.equal(view.element('alert-window-dismiss').text, '取消');
+    await Promise.all([view.act('alert-window-action'), view.act('alert-window-action')]);
+    await nextTick();
+    assert.deepEqual(events, [['retry', false]]);
+    assert.equal(view.element('alert-window-message').text, '已保存');
+    assert.equal(view.element('alert-window-dismiss').text, '确定');
+    assert.throws(() => view.element('alert-window-action'), /missing element/);
+    await view.act('alert-window-dismiss');
+    view.session.showAlert('读取失败', 'error', action);
+    await nextTick();
+    await view.act('alert-window-container', 'cancel');
+    assert.deepEqual(events, [['retry', false], ['cancel']]);
+    view.session.showAlert('读取失败', 'error', action);
+    await nextTick();
+    const closing = view.act('alert-window-action');
+    view.session.reset();
+    await closing;
+    assert.deepEqual(events, [['retry', false], ['cancel']]);
+});
+
 test('password confirmation keeps its controls and uses a distinct destructive action', async t => {
     const view = mountComponent(new URL('AppDialogs.vue', components), {imports: {'../ts/dialogs.ts': dialogs}});
     t.after(view.unmount);
@@ -50,7 +83,7 @@ test('password confirmation keeps its controls and uses a distinct destructive a
 test('playlist edits survive backdrop clicks and cancellation during a save', async t => {
     let rejectSave;
     const alerts = [];
-    const player = {currentTrack: ref(null), playlistRequest: ref(null)};
+    const player = {currentTrack: ref(null), playlistRequest: ref(null), notice: ref('')};
     const view = mountComponent(new URL('MusicCenter.vue', components), {
         imports: {
             '../ts/dialogs.ts': dialogs,

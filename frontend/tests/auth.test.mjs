@@ -308,6 +308,7 @@ test('the auth screen preserves autofill during editing and clears passwords whe
     await settle();
     const screen = mountComponent(new URL('../src/components/AuthScreen.vue', import.meta.url), {props: {session}});
     t.after(screen.unmount);
+    assert.equal(screen.element('login-title').text, '登录');
     assert.equal(screen.element('login-username').focused, true);
     assert.equal(doc.title, '登录 · 小晚');
 

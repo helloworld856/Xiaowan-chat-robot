@@ -138,7 +138,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         listen('error', () => {
             loading.value = false;
             playing.value = false;
-            if (currentTrack.value) {
+            if (currentTrack.value && !notice.value) {
                 notice.value = '本地音频加载失败，请确认文件仍在音乐文件夹中';
             }
         });
@@ -154,7 +154,8 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
                     loading.value = false;
                     playing.value = false;
                     const name = (error as {name?: string})?.name || '';
-                    if (name === 'AbortError') return;
+                    // 同一次失败可能同时触发音频 error 事件和 play() 拒绝。
+                    if (name === 'AbortError' || notice.value) return;
                     if (name === 'NotAllowedError') {
                         notice.value = '浏览器限制了自动播放，点击播放按钮即可开始';
                     } else {
@@ -168,7 +169,7 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
         } catch {
             loading.value = false;
             playing.value = false;
-            notice.value = '播放启动失败，请重试';
+            if (!notice.value) notice.value = '播放启动失败，请重试';
         }
     }
 
@@ -274,7 +275,8 @@ export function createMusicPlayer(createAudio?: () => AudioLike | null) {
             loadCurrentTrack(true);
             return;
         }
-        startAudioPlayback(element, loadGeneration);
+        notice.value = '';
+        startAudioPlayback(element, ++loadGeneration);
     }
 
     function togglePlay() {

@@ -292,6 +292,13 @@ export function settingsAPI(preferences?: Preferences): Promise<SavedSettings> {
     }, preferences ? '设置保存失败，请检查后端和配置文件。' : '设置读取失败，请稍后重试。');
 }
 
+export function memoryAPI(text?: string) {
+    return requestJSON<{text: string}>('/settings/memory', {
+        method: text === undefined ? 'GET' : 'PUT', signal: AbortSignal.timeout(15000),
+        ...(text === undefined ? {} : {body: JSON.stringify({text})}),
+    }, text === undefined ? '读取长期记忆失败，请重试。' : '保存长期记忆失败，请重试。');
+}
+
 export interface AuthUser { id: number; username: string; role: 'admin' | 'user'; }
 export function loginAPI(username: string, password: string) {
     return requestJSON<{user: AuthUser}>('/auth/login', {

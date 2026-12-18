@@ -48,7 +48,7 @@ function setup(t, {admin = false, confirm = async () => '', readUsage = () => re
     const imports = {'../ts/usage.ts': load('usage.ts', {'./api.ts': api}), '../ts/api.ts': api};
     const view = mountComponent(source('components/UsageCenter.vue'), {
         imports: {...imports, './AdminPanel.vue': compileComponent(source('components/AdminPanel.vue'), imports)},
-        props: {isAdmin: admin, showAlert: (text, kind) => alerts.push([text, kind]), confirmAction: confirm},
+        props: {isAdmin: admin, showAlert: (...args) => alerts.push(args), confirmAction: confirm},
     });
     t.after(view.unmount);
     return {...view, requests, alerts};
@@ -148,15 +148,32 @@ test('a failed load can be retried and a response arriving after signout stays h
         return new Promise(resolve => { finish = resolve; });
     }});
     await app.session.open();
-    assert.match(app.element('usage-center').text, /读取用量失败/);
-    const pending = app.act('usage-refresh');
+    assert.deepEqual(app.alerts[0]?.slice(0, 2), ['读取用量失败', 'error']);
+    assert.doesNotMatch(app.element('usage-center').text, /读取用量失败/);
+    const retry = app.alerts[0][2];
+    assert.equal(retry.label, '重试');
+    const pending = retry.run();
     await nextTick();
     app.session.reset();
     finish(report);
     await pending;
     assert.equal(app.element('usage-center').open, false);
     assert.doesNotMatch(app.element('usage-center').text, /1,600|读取用量失败/);
-    assert.deepEqual(app.alerts, []);
+    assert.equal(app.alerts.length, 1);
+});
+
+test('retrying an admin load error reopens the same view without an inline message', async t => {
+    let offline = true;
+    const app = setup(t, {admin: true, readOverview() {
+        if (offline) throw new Error('控制台读取失败');
+        return overview;
+    }});
+    await app.session.open('admin');
+    assert.deepEqual(app.alerts[0]?.slice(0, 2), ['控制台读取失败', 'error']);
+    assert.doesNotMatch(app.element('usage-center').text, /控制台读取失败/);
+    offline = false;
+    await app.alerts[0][2].run();
+    assert.match(app.element('usage-center').text, /Alice/);
 });
 
 test('admin shows live capacity, filters accounts, and confirms before disabling a regular user', async t => {

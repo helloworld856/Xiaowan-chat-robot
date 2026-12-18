@@ -38,7 +38,6 @@ function mountHistory(t, overrides = {}, composer = stub) {
     const app = mountComponent(workspace, {
         imports: {
             './ChatComposer.vue': composer, './ChatMessagePart.vue': messagePart,
-            './ChatNotice.vue': compileComponent(new URL('./ChatNotice.vue', workspace)),
             '../composables/useChat.ts': {useChat: opts => { options = opts; return state; }},
             '../composables/useMusicPlayer.ts': {useMusicPlayer: () => ({
                 getMusicState: () => ({queue_size: 2, current_track_id: '0123456789abcdef'}),
@@ -54,6 +53,60 @@ function mountHistory(t, overrides = {}, composer = stub) {
     });
     return {app, state, rendered, options};
 }
+
+test('an empty chat greets the current nickname, follows local time and leaves no message', async t => {
+    t.mock.timers.enable({apis: ['Date', 'setInterval'], now: new Date(2026, 5, 1, 8, 59).getTime()});
+    t.mock.method(Math, 'random', () => 0.2);
+    const {app, state} = mountHistory(t, {turns: ref([]), currentConversationId: ref(null)});
+    assert.equal(app.element('chat-empty-title').text, '早上好');
+    app.update({profile: {nickname: '小鱼'}, persona: {BOT_NAME: '晚晚', BOT_AVATAR: '/avatars/xiaowan.png'}});
+    await nextTick();
+    assert.equal(app.element('chat-empty-title').text, '早上好，小鱼');
+    const welcome = app.element('chat-empty-state');
+    assert.equal(welcome.text, '早上好，小鱼');
+    assert.equal(welcome.children[0].children[0].props.src, '/avatars/xiaowan.png');
+    assert.ok(!welcome.children.some(child => child.tag === 'p'));
+    t.mock.timers.tick(60_000);
+    await nextTick();
+    assert.equal(app.element('chat-empty-title').text, '上午好，小鱼');
+    assert.deepEqual(state.turns.value, []);
+    state.turns.value = [turn(1)];
+    await nextTick();
+    assert.throws(() => app.element('chat-empty-title'), /missing element/);
+    for (const [hour, text] of [[12, '中午好'], [14, '下午好'], [17, '傍晚好'], [18, '晚上好'], [23, '夜深了'], [3, '夜深了']]) {
+        t.mock.timers.setTime(new Date(2026, 5, 2, hour).getTime());
+        state.turns.value = [];
+        await nextTick();
+        assert.equal(app.element('chat-empty-title').text, text + '，小鱼');
+        state.turns.value = [turn(1)];
+        await nextTick();
+    }
+});
+
+test('new chats cycle through greetings without changing the text while typing', async t => {
+    t.mock.timers.enable({apis: ['Date', 'setInterval'], now: new Date(2026, 5, 6, 10).getTime()});
+    const {app, state} = mountHistory(t, {
+        turns: ref([]), currentConversationId: ref(null), startNewConversation: () => true,
+    });
+    app.update({profile: {nickname: '小鱼'}});
+    await nextTick();
+    const title = () => app.element('chat-empty-title').text;
+    const initial = title();
+    state.draft.value = '聊点什么';
+    t.mock.timers.tick(60_000);
+    await nextTick();
+    assert.equal(title(), initial);
+    const seen = new Set([initial]);
+    for (let i = 0; i < 3; i++) {
+        await app.act('new-conversation-btn');
+        await nextTick();
+        assert.ok(!seen.has(title()));
+        seen.add(title());
+    }
+    assert.ok([...seen].every(text => text.includes('小鱼')));
+    assert.ok([...seen].some(text => text.includes('周末')));
+    assert.deepEqual(state.turns.value, []);
+});
 
 test('assistant replies render the persona avatar and name', async t => {
     const {app} = mountHistory(t, {turns: ref([turn(1)])});
@@ -99,50 +152,25 @@ test('only a completed tool awaiting a follow-up shows a progress label', async 
     assert.doesNotMatch(reply.text, /整理/);
 });
 
-test('chat interruptions have a separate quiet notice, retaining only real content in the reply bubble', async t => {
+test('failed turns reopen their alert from message actions without adding a notice to chat history', async t => {
     const detail = 'AI 处理失败，请稍后重试';
-    const {app, state} = mountHistory(t, {
+    const opened = [];
+    const {app} = mountHistory(t, {
         turns: ref([
             {...turn(1), user: '【引用 小晚：晚安】\n明天见', answer: '', parts: [], streamError: detail},
             {...turn(2), streamError: '聊天连接已中断'},
+            {...turn(3), answer: '', parts: [], failure: {retryable: true, message: '当前聊天较忙'}},
+            turn(4),
         ]),
-        quote: ref(null),
+        showFailure: entry => opened.push(entry.id),
     });
-    const notice = app.element('chat-error-1');
-    assert.equal(notice.parent, app.element('chatBox'));
     assert.throws(() => app.element('chat-reply-1'), /missing element/);
-    assert.doesNotMatch(notice.text, /AI 处理失败/);
-    assert.match(notice.text, /没能收到回复/);
-    await app.act('chat-error-1-toggle');
-    await nextTick();
-    assert.match(notice.text, /AI 处理失败/);
-    assert.equal(app.element('chat-error-1-toggle').props['aria-expanded'], true);
-    assert.equal(app.element('chat-error-2').parent, notice.parent);
-    assert.match(app.element('chat-error-2').text, /中断/);
-    assert.doesNotMatch(app.element('chat-reply-2').text, /中断/);
+    assert.doesNotMatch(app.element('chatBox').text, /AI 处理失败|没能收到回复|中断|当前聊天较忙|重新发送|重新编辑/);
     assert.match(app.element('chat-reply-2-part-0').props.innerHTML, /reply 2/);
-    await app.act('chat-error-1-action');
-    await nextTick();
-    assert.equal(state.draft.value, '明天见');
-    assert.deepEqual(state.quote.value, {speaker: '小晚', text: '晚安'});
-    assert.equal(state.turns.value.length, 2);
-    assert.doesNotMatch(app.element('chat-error-2').text, /重新编辑/);
-});
-
-test('preflight rejections offer a direct retry only for a retryable turn', async t => {
-    const retried = [];
-    const {app} = mountHistory(t, {
-        turns: ref([
-            {...turn(1), answer: '', parts: [], failure: {retryable: true, message: '当前聊天较忙'}},
-            {...turn(2), answer: '', parts: [], failure: {retryable: false, message: '消息太长了'}},
-        ]),
-        activateFailure: entry => retried.push(entry.id),
-    });
-    assert.match(app.element('chat-error-1').text, /当前聊天较忙/);
-    assert.match(app.element('chat-error-1-action').text, /重新发送/);
-    await app.act('chat-error-1-action');
-    await app.act('chat-error-2-action');
-    assert.deepEqual(retried, ['1']);
+    assert.deepEqual(opened, []);
+    for (const id of [1, 2, 3]) await app.act('chat-user-' + id + '-failure');
+    assert.deepEqual(opened, ['1', '2', '3']);
+    assert.throws(() => app.element('chat-user-4-failure'), /missing element/);
 });
 
 test('typing skips settled Markdown and a streamed edit renders only the changed part', async t => {

@@ -170,7 +170,7 @@ function mountCenter(t, requestJSON = () => assert.fail('unexpected request'), c
     );
     const alerts = [];
     const center = mountComponent(new URL('../src/components/MusicCenter.vue', import.meta.url), {
-        imports, props: {showAlert: text => alerts.push(text), confirmAction},
+        imports, props: {showAlert: (...args) => alerts.push(args), confirmAction},
     });
     t.after(center.unmount);
     const payload = parseMusicToolPayload(JSON.stringify({
@@ -200,6 +200,24 @@ test('mini player follows the shared audio without playback queue controls', asy
     assert.equal(Boolean(center.element('music-dialog').open), false);
     assert.equal(audio.paused, true);
     assert.equal(player.getMusicState().queue_size, 0);
+});
+
+test('the mini player and music card share one warning per failed playback attempt', async t => {
+    const {center, player, audio, imports, payload, alerts} = mountCenter(t);
+    const card = mountComponent(new URL('../src/components/MusicCard.vue', import.meta.url), {imports, props: {payload}});
+    t.after(card.unmount);
+    audio.play = () => Promise.reject(new Error('unsupported media'));
+    player.loadPlaylist(payload.tracks);
+    audio.emit('error');
+    await nextTick();
+    await nextTick();
+    assert.deepEqual(alerts, [['本地音频加载失败，请确认文件仍在音乐文件夹中', 'warning']]);
+    assert.doesNotMatch(center.element('music-mini').text, /加载失败|启动失败/);
+    assert.doesNotMatch(card.element('music-card-1-add-0').parent.parent.parent.text, /加载失败|启动失败/);
+    center.act('music-toggle');
+    audio.emit('error');
+    await nextTick();
+    assert.equal(alerts.length, 2);
 });
 
 test('player discards late audio events after an account switch', () => {
@@ -241,6 +259,8 @@ test('create a playlist, search and edit ordered tracks, play, then confirm dele
     assert.equal(center.element('playlist-title').value, '雨天');
     await center.act('playlist-save');
     await nextTick();
+    assert.deepEqual(alerts[0], ['已保存「雨天」', 'success']);
+    assert.doesNotMatch(center.element('music-dialog').text, /已保存/);
     assert.deepEqual(calls.at(-1), {method: 'POST', path: '/music/playlists',
         body: {title: '雨天', track_ids: payload.tracks.map(track => track.id)}});
     center.act('playlist-edit-day');
@@ -270,7 +290,8 @@ test('create a playlist, search and edit ordered tracks, play, then confirm dele
     await center.act('playlist-delete-day');
     assert.equal(calls.at(-1).path, '/music/playlists/day?revision=2');
     assert.equal(player.currentTrack.value.id, extra.id);
-    assert.deepEqual(alerts, []);
+    assert.deepEqual(alerts.slice(1), [['已保存「夜晚」', 'success'], ['已删除歌单', 'success']]);
+    assert.doesNotMatch(center.element('music-dialog').text, /已删除歌单/);
 });
 
 test('adding from a card retains unavailable IDs and skips unavailable or unsafe audio on playback', async t => {
@@ -319,9 +340,11 @@ test('a failed playlist read offers retry and a failed save preserves the draft'
     });
     await center.session.open();
     await nextTick();
-    assert.doesNotMatch(center.element('music-dialog').text, /还没有歌单/);
+    assert.doesNotMatch(center.element('music-dialog').text, /还没有歌单|未能读取歌单|获取歌单失败/);
+    assert.deepEqual(alerts[0]?.slice(0, 2), ['获取歌单失败', 'error']);
     offline = false;
-    await center.act('playlist-retry');
+    assert.equal(alerts[0][2].label, '重试');
+    await alerts[0][2].run();
     await nextTick();
     center.act('playlist-new');
     await nextTick();
@@ -329,7 +352,22 @@ test('a failed playlist read offers retry and a failed save preserves the draft'
     await center.act('playlist-save');
     await nextTick();
     assert.equal(center.element('playlist-title').value, '练习');
-    assert.deepEqual(alerts, ['获取歌单失败', '未能保存']);
+    assert.deepEqual(alerts[1], ['未能保存', 'error']);
+});
+
+test('cancelling a library load error returns to the unsaved playlist', async t => {
+    const {center, alerts} = mountCenter(t, async path => {
+        if (path.startsWith('/music/tracks?')) throw new Error('曲库不可用');
+        return {playlists: []};
+    });
+    await center.session.open();
+    await center.act('playlist-new');
+    center.input('playlist-title', '草稿');
+    await center.act('playlist-library');
+    assert.deepEqual(alerts[0]?.slice(0, 2), ['曲库不可用', 'error']);
+    alerts[0][2].cancel();
+    await nextTick();
+    assert.equal(center.element('playlist-title').value, '草稿');
 });
 
 test('prepending a history page cannot steal playback progress from a newer card', () => {

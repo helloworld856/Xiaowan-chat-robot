@@ -12,10 +12,10 @@ import SettingsDialog from './components/SettingsDialog.vue';
 import SceneLayer from './components/SceneLayer.vue';
 import {useMusicPlayer} from './composables/useMusicPlayer.ts';
 import {useSession} from './composables/useSession.ts';
-import {panelCommands} from './ts/account_menu.ts';
+import {memoryDraftFor, panelCommands} from './ts/account_menu.ts';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration, personaAPI} from './ts/api.ts';
 import type {ProfileInfo} from './ts/api.ts';
-import type {ConfirmOptions, FeedbackKind} from './ts/dialogs.ts';
+import type {ConfirmOptions, ShowAlert} from './ts/dialogs.ts';
 import type {PersonaInfo} from './ts/global_config.ts';
 import {defaultPreferences, type Preferences} from './ts/preferences.ts';
 
@@ -51,14 +51,19 @@ const openPanel = {
 
 function handleCommand(text: string) {
     if (!preferences.value.quick_commands && text.startsWith('/')) return false;
+    const note = memoryDraftFor(text);
+    if (note !== null) {
+        settings.value?.openMemory(note);
+        return true;
+    }
     const panel = panelCommands.find(entry => entry.command === text);
     if (!panel) return sceneLayer.value?.trigger(text) ?? false;
     openPanel[panel.key]();
     return true;
 }
 
-function showAlert(message: string, kind?: FeedbackKind) {
-    dialogs.value?.showAlert(message, kind);
+function showAlert(...args: Parameters<ShowAlert>) {
+    dialogs.value?.showAlert(...args);
 }
 
 function confirmAction(options: ConfirmOptions) {

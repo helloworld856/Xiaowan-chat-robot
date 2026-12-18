@@ -31,6 +31,13 @@
     padding: 11px var(--dialog-padding);
     border-bottom: 1px solid var(--code-border);
 }
+:is(#usage-center, #music-dialog, #tool-center, #setting-container) {
+    --dialog-padding: clamp(12px, 3vw, 16px);
+    --dialog-gutter: clamp(14px, 4vw, 28px);
+}
+:is(#usage-center, #music-dialog, #tool-center, #setting-container) .dialog-header {
+    padding-block: clamp(6px, 1vw, 8px);
+}
 .dialog-header h2 { flex: 1; overflow-wrap: anywhere; letter-spacing: -0.015em; }
 /* 打开弹窗时焦点落在标题上，Tab 移入可操作控件后再显示焦点框。 */
 .dialog-header h2[tabindex="-1"]:focus { outline: none; }
@@ -130,39 +137,33 @@ html.theme0 [aria-checked="false"] .ui-switch { background: rgba(120, 120, 128, 
     [aria-checked="true"] .ui-switch { background: Highlight; }
 }
 
-.feedback-icon, .inline-notice { --tone: var(--select-accent); }
-:is(.feedback-icon, .inline-notice)[data-kind="success"] { --tone: var(--success); }
-:is(.feedback-icon, .inline-notice)[data-kind="error"] { --tone: var(--danger); }
-:is(.feedback-icon, .inline-notice):is([data-kind="validation"], [data-kind="warning"]) { --tone: var(--warning); }
-.feedback-icon { flex: none; width: 1.3em; height: 1.3em; color: var(--tone); }
-.inline-notice {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    border: 1px solid color-mix(in srgb, var(--tone) 18%, transparent);
-    background: color-mix(in srgb, var(--tone) 9%, var(--setting-bg));
-    color: var(--menu-text);
-    font-size: 13px;
-    line-height: 1.6;
-    overflow-wrap: anywhere;
+.feedback-icon { flex: none; width: 1.3em; height: 1.3em; color: var(--select-accent); }
+.feedback-icon[data-kind="success"] { color: var(--success); }
+.feedback-icon[data-kind="error"] { color: var(--danger); }
+.feedback-icon:is([data-kind="validation"], [data-kind="warning"]) { color: var(--warning); }
+.confirm-dialog {
+    --dialog-width: 344px;
+    --dialog-padding: clamp(16px, 4vw, 18px);
+    --dialog-gutter: clamp(16px, 5vw, 24px);
+    padding: var(--dialog-padding);
+    font-size: 13.5px;
 }
-.inline-notice .feedback-icon { margin-top: .15em; }
-.inline-notice .ui-link { margin-block: -10px; }
-.confirm-dialog h2 { display: flex; gap: 10px; align-items: center; overflow-wrap: anywhere; }
-.confirm-dialog { --dialog-width: 380px; padding: var(--dialog-padding); }
+.confirm-dialog h2 { display: flex; gap: 8px; align-items: center; font-size: 15px; overflow-wrap: anywhere; }
 .confirm-dialog > p {
-    margin-top: 10px;
+    margin-top: 8px;
     color: var(--code-muted);
     line-height: 1.6;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     overflow: auto;
 }
-.confirm-dialog .dialog-actions { border: none; padding: 20px 0 0; }
-#data-confirm-password-field:not([hidden]) { display: grid; gap: 6px; margin-top: 16px; }
+.confirm-dialog .dialog-actions { border: none; gap: 8px; padding: 16px 0 0; }
+.confirm-dialog .ui-button { min-width: 66px; padding: 4px 12px; font-size: 13px; }
+#data-confirm-password-field:not([hidden]) { display: grid; gap: 5px; margin-top: 12px; }
 
+@media (min-width: 601px) and (pointer: fine) {
+    .confirm-dialog .ui-button { min-height: 32px; }
+}
 @media (max-width: 600px), (pointer: coarse) {
     .dialog-header { padding-block: 8px; }
     .dialog-icon { width: 44px; height: 44px; }

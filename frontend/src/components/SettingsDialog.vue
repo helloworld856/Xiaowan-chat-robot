@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import DialogHeader from './DialogHeader.vue';
-import InlineNotice from './InlineNotice.vue';
+import MemoryDialog from './MemoryDialog.vue';
 import {computed, nextTick, onBeforeUnmount, ref, watch} from 'vue';
 import {clearHistoryAPI, getRequestGeneration, modelAPI, settingsAPI} from '../ts/api.ts';
 import type {ModelOptions, ModelPriceHint, SavedSettings} from '../ts/api.ts';
 import {closeDialog, openDialog, resetDialog} from '../ts/dialogs.ts';
-import type {ConfirmOptions, FeedbackKind, ShowAlert} from '../ts/dialogs.ts';
+import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import type {ModelInfo} from '../ts/global_config.ts';
 import {defaultPreferences, type Preferences} from '../ts/preferences.ts';
 
@@ -31,6 +31,7 @@ const emit = defineEmits<{
 }>();
 
 const settingsDialog = ref<HTMLDialogElement | null>(null);
+const memoryDialog = ref<InstanceType<typeof MemoryDialog> | null>(null);
 const modelForm = ref<HTMLFormElement | null>(null);
 const addressInput = ref<HTMLInputElement | null>(null);
 const keyInput = ref<HTMLInputElement | null>(null);
@@ -50,7 +51,6 @@ const maxTokensValue = ref('');
 const keyVisible = ref(false);
 const modelOperation = ref<'test' | 'save' | null>(null);
 const modelBusy = computed(() => modelOperation.value !== null);
-const testFeedback = ref<{kind: FeedbackKind; text: string; latencyMs?: number | null} | null>(null);
 const historyOperation = ref<'idle' | 'confirming' | 'clearing'>('idle');
 
 let resetRevision = 0;
@@ -129,10 +129,6 @@ function formatPriceBadge(price: ModelPriceHint): string {
     return `输入 ¥${formatRate(price.input_price)} / 输出 ¥${formatRate(price.output_price)} · 百万 Token`;
 }
 
-function clearTestFeedback() {
-    testFeedback.value = null;
-}
-
 function captureSession() {
     const generation = getRequestGeneration();
     const revision = resetRevision;
@@ -153,7 +149,6 @@ function discardAutofilledApiKey() {
 function trackApiKey(event: Event) {
     const {isTrusted, inputType} = event as InputEvent;
     const input = keyInput.value;
-    clearTestFeedback();
     // 浏览器填充的登录密码不能显示，也不能提交给模型接口。
     if (input && isTrusted && inputType && inputType !== 'insertReplacementText' && !input.matches(autofillSelector)) {
         typedApiKey = input.value;
@@ -187,7 +182,6 @@ function setProvider(preferredModel = '', activeOverride?: ModelInfo | null) {
     maxTokensValue.value = savedMax !== null ? String(savedMax) : '';
 
     resetApiKey();
-    clearTestFeedback();
 }
 
 function chooseProvider(nextMerchant: string) {
@@ -199,7 +193,6 @@ function chooseProvider(nextMerchant: string) {
 function restoreDefaultAddress() {
     if (modelBusy.value || !provider.value) return;
     address.value = provider.value.default_address;
-    clearTestFeedback();
     addressInput.value?.focus();
 }
 
@@ -223,7 +216,6 @@ function applySettings(saved: SavedSettings, requestedModelRevision: number) {
 
 async function open() {
     page.value = 'overview';
-    clearTestFeedback();
     preferenceDraft.value = {...props.preferences};
     if (settingsDialog.value) openDialog(settingsDialog.value);
     if (!settingsLoadFailed) return;
@@ -238,7 +230,6 @@ async function open() {
 function closeSettings() {
     if (modelBusy.value) return;
     resetApiKey();
-    clearTestFeedback();
     page.value = 'overview';
     if (settingsDialog.value) return closeDialog(settingsDialog.value);
 }
@@ -261,7 +252,6 @@ async function openModel() {
 function closeModel() {
     if (modelBusy.value) return;
     resetApiKey();
-    clearTestFeedback();
     page.value = 'overview';
 }
 
@@ -345,18 +335,20 @@ async function configureModel(testOnly: boolean) {
         ...(maxTokensParam === undefined ? {} : {max_tokens: maxTokensParam}),
     };
 
-    clearTestFeedback();
     modelOperation.value = testOnly ? 'test' : 'save';
     let feedback: string;
-    let success = false;
-    let latencyMs: number | null = null;
+    let success: boolean;
     try {
         const result = await modelAPI(model, testOnly, key, !props.isAdmin);
         if (!isCurrent()) return;
         success = result.status;
-        latencyMs = typeof result.latency_ms === 'number' ? result.latency_ms : null;
-        feedback = result.info || (success ? (testOnly ? '模型连接正常。' : '模型配置已保存。') : '连接失败，请检查模型配置。');
-        if (result.status && !testOnly) {
+        if (!success) {
+            feedback = result.info || '连接失败，请检查模型配置。';
+        } else if (testOnly) {
+            feedback = result.info || '模型连接正常。';
+            if (typeof result.latency_ms === 'number') feedback += `\n连接耗时 ${result.latency_ms} ms`;
+        } else {
+            feedback = result.info || '模型配置已保存。';
             modelRevision++;
             const savedProvider = modelOptions.value?.providers[model.model_merchant];
             const effectiveAddress = enteredAddress || savedProvider?.default_address || '';
@@ -387,12 +379,11 @@ async function configureModel(testOnly: boolean) {
     } finally {
         if (isCurrent()) modelOperation.value = null;
     }
-    if (!isCurrent()) return;
-    if (testOnly || !success) {
-        testFeedback.value = {kind: success ? 'success' : 'error', text: feedback, latencyMs: success ? latencyMs : null};
-    } else {
-        props.showAlert(feedback, 'success');
-    }
+    if (isCurrent()) props.showAlert(feedback, success ? 'success' : 'error');
+}
+
+function openMemory(note = '') {
+    return memoryDialog.value?.open(note);
 }
 
 async function clearHistory() {
@@ -407,7 +398,7 @@ async function clearHistory() {
     try {
         const confirmed = await props.confirmAction({
             title: '确认清空聊天记录？',
-            description: '此账户的所有聊天记录和聊天摘要将永久删除，且无法恢复。',
+            description: '此账户的所有聊天记录和聊天摘要将永久删除，且无法恢复。长期记忆会保留。',
             action: '清空聊天记录',
             destructive: true
         });
@@ -438,9 +429,9 @@ async function clearHistory() {
 
 function reset() {
     resetRevision++;
+    memoryDialog.value?.reset();
     settingsLoadFailed = false;
     page.value = 'overview';
-    clearTestFeedback();
     if (settingsDialog.value) resetDialog(settingsDialog.value);
     activeModel.value = null;
     modelOptions.value = undefined;
@@ -454,12 +445,9 @@ function reset() {
     historyOperation.value = 'idle';
 }
 
-watch(() => props.isAdmin, () => {
-    resetApiKey();
-    clearTestFeedback();
-});
+watch(() => props.isAdmin, resetApiKey);
 onBeforeUnmount(reset);
-defineExpose({open, load, reset});
+defineExpose({open, openMemory, load, reset});
 </script>
 
 <template>
@@ -564,6 +552,7 @@ defineExpose({open, load, reset});
 
             <section id="chat-settings-panel" aria-labelledby="chat-settings-title">
                 <h3 id="chat-settings-title">聊天设置</h3>
+                <button id="open-memory-btn" type="button" class="ui-button" @click="openMemory()">长期记忆</button>
                 <button id="clear-chat-history" class="ui-button ui-danger"
                     type="button" :disabled="historyOperation === 'clearing'" @click="clearHistory">
                     {{ historyOperation === 'clearing' ? '正在清空…' : '清空聊天记录' }}
@@ -600,8 +589,7 @@ defineExpose({open, load, reset});
                         {{ formatPriceBadge(selectedModelPrice) }}
                     </span>
                 </div>
-                <select id="modelName" v-model="modelName" class="settings-select ui-field" required
-                    :disabled="modelBusy" @change="clearTestFeedback">
+                <select id="modelName" v-model="modelName" class="settings-select ui-field" required :disabled="modelBusy">
                     <option v-for="name in provider?.names" :key="name" :value="name">{{ name }}</option>
                 </select>
             </div>
@@ -617,7 +605,7 @@ defineExpose({open, load, reset});
                     </div>
                 </div>
                 <input id="model-base-url" class="ui-field" ref="addressInput" v-model="address" type="url"
-                    autocomplete="off" spellcheck="false" :disabled="modelBusy" @input="clearTestFeedback">
+                    autocomplete="off" spellcheck="false" :disabled="modelBusy">
             </div>
 
             <div class="form-group">
@@ -641,15 +629,14 @@ defineExpose({open, load, reset});
                     <label for="model-temperature">回复温度</label>
                     <div class="temp-slider-control">
                         <input id="model-temperature" v-model.number="temperature" type="range"
-                            class="music-range" min="0" max="1.2" step="0.1"
-                            :disabled="modelBusy" @input="clearTestFeedback">
+                            class="music-range" min="0" max="1.2" step="0.1" :disabled="modelBusy">
                         <span id="temperature-value" class="temp-number">{{ formatTemp(temperature) }}</span>
                     </div>
                 </div>
                 <div class="preference-row">
                     <label for="model-max-tokens">最大输出</label>
                     <select id="model-max-tokens" v-model="maxTokensValue" class="settings-select ui-field"
-                        :disabled="modelBusy" @change="clearTestFeedback">
+                        :disabled="modelBusy">
                         <option value="">默认不限</option>
                         <option v-for="tokens in maxTokenChoices" :key="tokens" :value="String(tokens)">
                             {{ tokens }} Token
@@ -657,13 +644,6 @@ defineExpose({open, load, reset});
                     </select>
                 </div>
             </div>
-
-            <InlineNotice v-if="testFeedback" id="model-test-feedback" :kind="testFeedback.kind" class="model-feedback-banner">
-                <span class="feedback-banner-row">
-                    <span>{{ testFeedback.text }}</span>
-                    <span v-if="testFeedback.latencyMs" class="latency-text">{{ testFeedback.latencyMs }} ms</span>
-                </span>
-            </InlineNotice>
 
             <div class="dialog-actions">
                 <button type="button" id="cancel-modify-btn" class="ui-button" :disabled="modelBusy" @click="closeModel">返回</button>
@@ -676,4 +656,5 @@ defineExpose({open, load, reset});
             </div>
         </form>
     </dialog>
+    <MemoryDialog ref="memoryDialog" :show-alert="showAlert" :confirm-action="confirmAction" />
 </template>

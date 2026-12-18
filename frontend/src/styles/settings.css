@@ -1,5 +1,7 @@
 /* ========== macOS 系统设置极简分组与同窗推页 ========== */
-#setting-container {
+#setting-container { --dialog-width: 416px; }
+
+#memory-dialog {
     --dialog-width: 456px;
     --dialog-padding: clamp(16px, 3.5vw, 18px);
 }
@@ -13,7 +15,7 @@
 #model-config-form {
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 14px var(--dialog-padding);
+    padding: 12px var(--dialog-padding);
     font-size: 13.5px;
 }
 
@@ -78,12 +80,17 @@
     row-gap: 0;
 }
 
-#model-info-view h3 { margin-bottom: 8px; }
+#model-info-view h3,
+#open-modify-btn,
+#preferences-fields legend { margin-bottom: 6px; }
 
 #open-modify-btn {
     grid-column: 2;
     grid-row: 1;
-    margin-bottom: 8px;
+}
+
+#open-modify-btn,
+#chat-settings-panel .ui-button {
     min-height: 31px;
     padding: 4px 11px;
     font-size: 12.5px;
@@ -102,7 +109,7 @@
 
 .info-item {
     grid-column: 1 / -1;
-    padding: 8px 12px;
+    padding: 6px 10px;
     background: var(--group-bg);
     border-inline: 1px solid var(--group-border);
 }
@@ -141,15 +148,14 @@
 /* --- 偏好与分组行 --- */
 #preferences-panel,
 #chat-settings-panel {
-    margin-top: 14px;
-    padding-top: 14px;
+    margin-top: 10px;
+    padding-top: 10px;
     border-top: 1px solid var(--code-border);
 }
 #preferences-fields { border: none; min-width: 0; }
-#preferences-fields legend { margin-bottom: 8px; }
 
 .preference-row {
-    padding: 6px 12px;
+    padding: 4px 10px;
     background: var(--group-bg);
     border-inline: 1px solid var(--group-border);
 }
@@ -166,8 +172,11 @@
 .preference-row + .preference-row {
     border-top: 1px solid var(--code-border);
 }
+.preference-row .settings-select,
+.temp-slider-control {
+    width: min(68%, 162px);
+}
 .preference-row .settings-select {
-    width: min(58%, 162px);
     min-height: 32px;
     padding: 4px 10px;
     font-size: 13px;
@@ -183,11 +192,48 @@
     border-radius: 10px;
     cursor: pointer;
 }
-#save-preferences { display: block; margin: 12px 0 0 auto; }
+#save-preferences { display: block; margin: 10px 0 0 auto; }
+
+#chat-settings-title { margin-right: auto; }
+#chat-settings-panel { flex-wrap: wrap; gap: 8px; }
+#memory-form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.memory-body {
+    display: grid;
+    gap: 10px;
+    padding: 16px var(--dialog-padding);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.memory-label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    font-weight: 500;
+}
+#memory-text {
+    padding-block: 10px;
+    line-height: 1.6;
+    resize: vertical;
+    min-height: 6em;
+    max-height: 44dvh;
+}
+#memory-count, #memory-info {
+    color: var(--code-muted);
+    font-size: 12.5px;
+    line-height: 1.55;
+}
+#memory-count { font-variant-numeric: tabular-nums; }
+#memory-count.over-limit { color: var(--danger); }
+#memory-clear { margin-right: auto; }
 
 /* --- 模型编辑页：极简分段切换与对齐表单 --- */
-.form-group { display: grid; gap: 5px; }
-.form-group + .form-group { margin-top: 12px; }
+.form-group { display: grid; gap: 4px; }
+.form-group + .form-group { margin-top: 10px; }
 .form-group label { font-size: 13px; font-weight: 500; color: var(--menu-text); }
 
 /* Apple Segmented Control 服务商切换器 */
@@ -263,7 +309,7 @@
 
 /* 生成参数两行分组 */
 .model-params-group {
-    margin-top: 13px;
+    margin-top: 10px;
 }
 
 .model-params-group label {
@@ -275,7 +321,6 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    width: min(58%, 162px);
 }
 
 .temp-number {
@@ -288,46 +333,10 @@
     color: var(--menu-text);
 }
 
-/* 内联测试结果条 */
-.model-feedback-banner {
-    margin-top: 14px;
-    animation: feedbackSlideIn 0.2s var(--ease-apple);
-}
-
-.model-feedback-banner > div {
-    flex: 1;
-    min-width: 0;
-}
-
-.feedback-banner-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.latency-text {
-    flex: none;
-    font-size: 12px;
-    opacity: 0.78;
-    font-variant-numeric: tabular-nums;
-}
-
-@keyframes feedbackSlideIn {
-    from { opacity: 0; transform: translateY(4px); }
-    to { opacity: 1; transform: translateY(0); }
-}
-
-#model-config-form .dialog-actions { border: 0; padding: 16px 0 0; }
-
-@media (max-height: 720px) and (min-width: 601px) {
-    .setting-content, #model-config-form { padding-block: 14px; }
-    .info-item, .preference-row { padding-block: 7px; }
-    #preferences-panel, #chat-settings-panel { margin-top: 14px; padding-top: 14px; }
-}
+#model-config-form .dialog-actions { border: 0; padding: 12px 0 0; }
 
 @media (max-width: 600px), (pointer: coarse) {
-    #open-modify-btn, .provider-segment { min-height: 40px; }
+    #open-modify-btn, #chat-settings-panel .ui-button, .provider-segment { min-height: 40px; }
     #quick-commands { min-height: 44px; }
     .preference-row .settings-select { min-height: 44px; font-size: 16px; }
     .address-actions .ui-link { min-height: 36px; }
@@ -335,13 +344,12 @@
 
 @media (max-width: 400px) {
     #model-config-form .dialog-actions .ui-button { min-width: 0; padding-inline: 10px; }
-    .preference-row { gap: 6px; padding-inline: 10px; }
+    .info-item, .preference-row { gap: 6px; padding-inline: 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .setting-content:not([hidden]),
-    #model-config-form:not([hidden]),
-    .model-feedback-banner {
+    #model-config-form:not([hidden]) {
         animation: none;
     }
     .provider-segment {

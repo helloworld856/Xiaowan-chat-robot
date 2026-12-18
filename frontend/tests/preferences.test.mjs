@@ -80,7 +80,7 @@ test('disabling quick commands hides suggestions and keeps slash text unchanged'
 test('slash offers effects and common actions, arrows select a command and Enter sends the full command', async t => {
     const {app, input, type, key, sent} = commandComposer(t);
     await type('/');
-    for (const name of ['/烟花', '/撒花', '/流星雨', '/比心', '/歌单', '/工具', '/用量', '/设置']) {
+    for (const name of ['/烟花', '/撒花', '/流星雨', '/比心', '/记住', '/歌单', '/工具', '/用量', '/设置']) {
         assert.ok(app.element('inputArea').text.includes(name), 'missing ' + name);
     }
     key('ArrowDown');

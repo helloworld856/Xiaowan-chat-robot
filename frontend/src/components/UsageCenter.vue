@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import InlineNotice from './InlineNotice.vue';
 import DialogHeader from './DialogHeader.vue';
 import {computed, ref, watch} from 'vue';
 import AdminPanel from './AdminPanel.vue';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration} from '../ts/api.ts';
-import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
+import {retryAction, type ConfirmOptions, type ShowAlert} from '../ts/dialogs.ts';
 import {costLabel, count, modelKey, overviewAPI, summarizeUsage, usageAPI} from '../ts/usage.ts';
 import type {Overview, UsageReport} from '../ts/usage.ts';
 
@@ -19,7 +18,6 @@ const dialog = ref<HTMLDialogElement | null>(null);
 const tab = ref<Tab>('usage');
 const loading = ref(false);
 const saving = ref(false);
-const loadError = ref('');
 const overview = ref<Overview | null>(null);
 const report = ref<UsageReport | null>(null);
 const accountId = ref('');
@@ -61,7 +59,6 @@ async function load(refreshAccounts = false) {
     const generation = getRequestGeneration();
     const current = () => request === revision && generation === getRequestGeneration();
     loading.value = true;
-    loadError.value = '';
     report.value = null;
     day.value = '';
     try {
@@ -80,7 +77,8 @@ async function load(refreshAccounts = false) {
         }
     } catch (error) {
         if (current() && !(error instanceof AuthRequiredError || error instanceof CancelledRequestError)) {
-            loadError.value = error instanceof Error ? error.message : '读取失败，请重试';
+            props.showAlert(error instanceof Error ? error.message : '读取失败，请重试',
+                'error', retryAction(current, () => load(true), reset));
         }
     } finally {
         if (current()) loading.value = false;
@@ -91,7 +89,7 @@ function reset() {
     revision++;
     if (dialog.value?.open) dialog.value.close();
     loading.value = saving.value = false;
-    loadError.value = accountId.value = model.value = day.value = '';
+    accountId.value = model.value = day.value = '';
     report.value = overview.value = null;
     tab.value = 'usage';
     days.value = 7;
@@ -157,9 +155,6 @@ defineExpose({open, reset});
             </div>
 
             <p v-if="loading" class="uc-empty" role="status">正在读取…</p>
-            <InlineNotice v-else-if="loadError" kind="error">
-                {{ loadError }} <button type="button" class="ui-link" @click="load(true)">重试</button>
-            </InlineNotice>
             <AdminPanel v-else-if="tab === 'admin' && isAdmin && overview" :overview="overview"
                 :show-alert="showAlert" :confirm-action="confirmAction" @saving="saving = $event" />
             <template v-else-if="report && summary && totals">

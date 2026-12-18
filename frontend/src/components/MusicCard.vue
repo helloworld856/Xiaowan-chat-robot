@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import InlineNotice from './InlineNotice.vue';
 import {computed, onBeforeUnmount, ref, watch} from 'vue';
 import {useMusicPlayer} from '../composables/useMusicPlayer.ts';
 import {formatDurationSeconds} from '../ts/music.ts';
@@ -114,7 +113,6 @@ function onSeekInput(event: Event) {
                     @input="onSeekInput">
                 <span class="music-time">{{ formatDurationSeconds(player.duration.value) }}</span>
             </div>
-            <InlineNotice v-if="isCurrentTrack(singleTrack) && player.notice.value" class="music-notice" kind="warning">{{ player.notice.value }}</InlineNotice>
         </template>
 
         <!-- 多曲目/歌单极简卡片 -->
@@ -170,7 +168,6 @@ function onSeekInput(event: Event) {
             <p v-if="payload.total && payload.total > payload.tracks.length" class="music-list-hint">
                 曲库共 {{ payload.total }} 首，可说歌名、歌手或“换一批”查看更多
             </p>
-            <InlineNotice v-if="hasActiveTrackInCard && player.notice.value" class="music-notice" kind="warning">{{ player.notice.value }}</InlineNotice>
         </template>
     </div>
 </template>

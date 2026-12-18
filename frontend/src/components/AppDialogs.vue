@@ -2,7 +2,7 @@
 import {nextTick, onBeforeUnmount, ref} from 'vue';
 import {closeDialog, openDialog, resetDialog} from '../ts/dialogs.ts';
 import FeedbackIcon from './FeedbackIcon.vue';
-import type {ConfirmOptions, FeedbackKind} from '../ts/dialogs.ts';
+import type {AlertAction, ConfirmOptions, FeedbackKind} from '../ts/dialogs.ts';
 
 const emit = defineEmits<{'alert-closed': []}>();
 const logout = ref<HTMLDialogElement | null>(null);
@@ -13,7 +13,7 @@ const options = ref<ConfirmOptions | null>(null);
 const titles: Record<FeedbackKind, string> = {
     info: '提示', success: '操作成功', validation: '请检查输入', warning: '请注意', error: '操作未完成',
 };
-type AlertMessage = {text: string; kind: FeedbackKind};
+type AlertMessage = {text: string; kind: FeedbackKind; action?: AlertAction};
 const activeAlert = ref<AlertMessage | null>(null);
 const alertQueue: AlertMessage[] = [];
 let pending: {dialog: HTMLDialogElement; resolve: (value: string | null) => void} | null = null;
@@ -66,23 +66,25 @@ function presentAlert() {
     });
 }
 
-function showAlert(text: string, kind: FeedbackKind = 'info') {
-    alertQueue.push({text, kind});
+function showAlert(text: string, kind: FeedbackKind = 'info', action?: AlertAction) {
+    alertQueue.push({text, kind, action});
     if (alertQueue.length === 1) presentAlert();
 }
 
-async function dismissAlert() {
+async function dismissAlert(accepted = false) {
     const dialog = alert.value;
     if (!dialog?.open || dialog.classList.contains('closing')) return;
     const revision = alertRevision;
     await closeDialog(dialog);
     if (revision !== alertRevision || dialog.open) return;
-    alertQueue.shift();
+    const action = alertQueue.shift()?.action;
     if (alertQueue.length) presentAlert();
     else {
         activeAlert.value = null;
         emit('alert-closed');
     }
+    if (accepted) return action?.run();
+    action?.cancel?.();
 }
 
 function reset() {
@@ -125,11 +127,14 @@ defineExpose({confirmAction, showAlert, reset});
         </form>
     </dialog>
     <dialog id="alert-window-container" class="app-dialog confirm-dialog" ref="alert" role="alertdialog" aria-labelledby="alert-window-title"
-        aria-describedby="alert-window-message" @cancel.prevent="dismissAlert">
+        aria-describedby="alert-window-message" @cancel.prevent="dismissAlert()">
         <h2 id="alert-window-title"><FeedbackIcon :kind="activeAlert?.kind ?? 'info'"/>{{ titles[activeAlert?.kind ?? 'info'] }}</h2>
         <p id="alert-window-message">{{ activeAlert?.text }}</p>
         <div class="dialog-actions">
-            <button type="button" class="ui-button ui-primary" autofocus @click="dismissAlert">确定</button>
+            <button id="alert-window-dismiss" type="button" class="ui-button" :class="{'ui-primary': !activeAlert?.action}"
+                autofocus @click="dismissAlert()">{{ activeAlert?.action ? '取消' : '确定' }}</button>
+            <button v-if="activeAlert?.action" id="alert-window-action" type="button" class="ui-button ui-primary"
+                @click="dismissAlert(true)">{{ activeAlert.action.label }}</button>
         </div>
     </dialog>
 </template>

@@ -44,6 +44,86 @@ function saved(preferences = defaults, model = null) {
 
 const pending = () => Promise.withResolvers();
 
+test('memory drafts append to saved text, require an explicit save and clear separately from history', async () => {
+    let stored = '我爱看科幻小说';
+    let confirmed = false;
+    const writes = [];
+    const view = mount({
+        memoryAPI: async text => {
+            if (text !== undefined) writes.push(stored = text);
+            return {text: stored};
+        },
+    }, {confirmAction: async options => {
+        assert.equal(options.destructive, true);
+        return confirmed ? '' : null;
+    }});
+    await view.session.openMemory('不吃辣');
+    await tick();
+    assert.equal(view.element('memory-text').value, '我爱看科幻小说\n不吃辣');
+    assert.deepEqual(writes, []);
+    await view.act('memory-form', 'submit');
+    assert.deepEqual(writes, ['我爱看科幻小说\n不吃辣']);
+    assert.equal(view.element('memory-dialog').open, false);
+    await view.session.open();
+    await view.act('open-memory-btn');
+    await tick();
+    assert.equal(view.element('memory-text').value, stored);
+    assert.equal(view.element('memory-save').props.disabled, true);
+    view.input('memory-text', '喜欢清淡的菜');
+    await view.act('memory-form', 'submit');
+    assert.equal(stored, '喜欢清淡的菜');
+    await view.act('open-memory-btn');
+    await view.act('memory-clear');
+    assert.equal(stored, '喜欢清淡的菜');
+    confirmed = true;
+    await view.act('memory-clear');
+    assert.equal(stored, '');
+    assert.equal(view.element('setting-container').open, true);
+});
+
+test('the memory editor protects old data after failed reads, resets and overlong drafts', async () => {
+    const previous = pending();
+    const writes = [];
+    const alerts = [];
+    let reads = 0;
+    const view = mount({memoryAPI: async text => {
+        if (text !== undefined) {
+            writes.push(text);
+            throw new Error('保存失败');
+        }
+        if (++reads === 1) return previous.promise;
+        if (reads === 2) throw new Error('读取失败');
+        return {text: '新账号'};
+    }}, {showAlert: (...args) => alerts.push(args)});
+    const loading = view.session.openMemory('旧草稿');
+    view.session.reset();
+    await view.session.openMemory('新草稿');
+    await tick();
+    assert.deepEqual(alerts[0]?.slice(0, 2), ['读取失败', 'error']);
+    assert.doesNotMatch(view.element('memory-dialog').text, /读取失败/);
+    await view.act('memory-form', 'submit');
+    assert.deepEqual(writes, []);
+    assert.equal(alerts[0][2].label, '重试');
+    await alerts[0][2].run();
+    previous.resolve({text: '旧账号'});
+    await loading;
+    await tick();
+    assert.equal(view.element('memory-text').value, '新账号\n新草稿');
+    view.input('memory-text', '字'.repeat(501));
+    await tick();
+    assert.equal(view.element('memory-save').props.disabled, true);
+    await view.act('memory-form', 'submit');
+    assert.deepEqual(writes, []);
+    const note = '🌸'.repeat(500);
+    view.input('memory-text', note);
+    await view.act('memory-form', 'submit');
+    await tick();
+    assert.deepEqual(writes, [note]);
+    assert.equal(view.element('memory-text').value, note);
+    assert.deepEqual(alerts[1], ['保存失败', 'error']);
+    assert.doesNotMatch(view.element('memory-dialog').text, /保存失败/);
+});
+
 test('quick commands start enabled for old preferences and only change after saving', async () => {
     const legacy = {...defaults, theme: 'theme2'};
     delete legacy.quick_commands;
@@ -278,7 +358,8 @@ test('the model editor masks API keys, clears autofill, and preserves provider a
         base_url: undefined, key: undefined, testOnly: true, personal: false
     });
     assert.equal(element('display-model-status').text, '未就绪');
-    assert.match(element('model-test-feedback').text, /验证通过/);
+    assert.equal(alerts.at(-1), '验证通过');
+    assert.doesNotMatch(element('model-config-form').text, /验证通过/);
 
     update({isAdmin: false});
     await act('open-modify-btn');
@@ -349,6 +430,37 @@ test('the model editor masks API keys, clears autofill, and preserves provider a
     assert.equal(key.value, '');
 });
 
+test('connection and save failures open the shared error dialog and keep the model draft editable', async t => {
+    const popup = mountComponent(new URL('./AppDialogs.vue', file), {imports: {'../ts/dialogs.ts': dialogs}});
+    t.after(popup.unmount);
+    const view = mount({
+        settingsAPI: async () => saved(),
+        modelAPI: async (_, testOnly) => {
+            if (testOnly) return {status: false, info: '模型连接失败'};
+            throw new Error('timeout');
+        },
+    }, {showAlert: popup.session.showAlert});
+    t.after(view.unmount);
+    await view.session.load();
+    await view.act('open-modify-btn');
+    view.select('modelName', 'saved-model');
+    for (const [id, event, message] of [
+        ['test-model-btn', 'click', /模型连接失败/],
+        ['model-config-form', 'submit', /请求失败或超时/],
+    ]) {
+        await view.act(id, event);
+        await tick();
+        assert.equal(popup.element('alert-window-container').open, true);
+        assert.equal(popup.element('alert-window-title').text, '操作未完成');
+        assert.match(popup.element('alert-window-message').text, message);
+        assert.doesNotMatch(view.element('model-config-form').text, message);
+        await popup.act('alert-window-container', 'cancel');
+        assert.equal(view.element('model-config-form').props.hidden, false);
+        assert.equal(view.element('modelName').value, 'saved-model');
+        assert.equal(view.element('test-model-btn').props.disabled, false);
+    }
+});
+
 test('clearing history requires confirmation and emits completion after the server succeeds', async () => {
     const confirmation = pending();
     const deletion = pending();
@@ -386,14 +498,14 @@ test('clearing history requires confirmation and emits completion after the serv
     assert.match(alerts.at(-1), /聊天记录已清空/);
 });
 
-test('same-window push navigation, segmented providers, latency banner, address reset, inline prices, and generation parameters work together', async () => {
+test('same-window push navigation, segmented providers, latency dialog, address reset, inline prices, and generation parameters work together', async () => {
     const calls = [];
     const richCatalog = structuredClone(catalog);
     richCatalog.providers.tongyi.prices = {
         'server-selected-model': {input_price: 2, output_price: 8},
         'saved-model': {input_price: 0, output_price: 0},
     };
-    const {element, act, input, select, session} = mount({
+    const {element, act, input, select, session, alerts} = mount({
         settingsAPI: async () => ({
             preferences: defaults,
             model: {model_merchant: 'tongyi', model_name: 'server-selected-model', base_url: 'https://saved-address.example/v1'},
@@ -426,7 +538,7 @@ test('same-window push navigation, segmented providers, latency banner, address 
     assert.equal(element('setting-container').open, true);
     assert.equal(element('model-config-form').props.hidden, true);
 
-    // 再次进入编辑：测试一键恢复默认地址、温度滑杆、最大输出下拉与内联延迟展示
+    // 再次进入编辑，检查地址重置、生成参数和连接耗时弹窗
     await act('open-modify-btn');
     await act('model-address-reset');
     assert.equal(element('model-base-url').value, richCatalog.providers.tongyi.default_address);
@@ -448,7 +560,9 @@ test('same-window push navigation, segmented providers, latency banner, address 
         testOnly: true,
         personal: false,
     });
-    assert.match(element('model-test-feedback').text, /连接测试通过.*218 ms/);
+    assert.match(alerts.at(-1), /连接测试通过.*218 ms/s);
+    assert.doesNotMatch(element('model-config-form').text, /连接测试通过|218 ms/);
+    assert.equal(element('model-config-form').props.hidden, false);
 
     // 切换至无单价数据的 DeepSeek：价格小字完全不渲染；保存后自动返回概览页并持久化参数
     await act('provider-card-deepseek');
@@ -460,6 +574,7 @@ test('same-window push navigation, segmented providers, latency banner, address 
     act('model-api-key', 'input', {isTrusted: true, inputType: 'insertText'});
     await act('model-config-form', 'submit');
 
+    assert.equal(alerts.at(-1), '已切换模型');
     assert.equal(element('model-config-form').props.hidden, true);
     assert.equal(element('display-merchant').text, 'DeepSeek');
     assert.equal(element('display-model').text, 'new-model');
