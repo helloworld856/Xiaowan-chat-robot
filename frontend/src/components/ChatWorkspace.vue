@@ -12,16 +12,17 @@ import type {ConfirmOptions, ShowAlert} from '../ts/dialogs.ts';
 import type {Conversation, PersonaInfo} from '../ts/global_config.ts';
 import type {Preferences} from '../ts/preferences.ts';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     ready: boolean;
     handleCommand?: (text: string) => boolean;
+    quickCommands?: boolean;
     shortcut: Preferences['send_shortcut'];
     profile: ProfileInfo | null;
     persona: PersonaInfo | null;
     clearingHistory: boolean;
     showAlert: ShowAlert;
     confirmAction?: (options: ConfirmOptions) => Promise<string | null>;
-}>();
+}>(), {quickCommands: true});
 const emit = defineEmits<{'busy-change': [busy: boolean]}>();
 
 const viewport = globalThis.matchMedia?.('(max-width: 900px)');
@@ -114,6 +115,14 @@ const userName = computed(() => props.profile?.nickname || '你');
 const botName = computed(() => props.persona?.BOT_NAME || '小晚');
 const botAvatar = computed(() => props.persona?.BOT_AVATAR || undefined);
 const query = computed(() => search.value.trim().toLocaleLowerCase());
+
+const typingHint = ref('');
+watch(isTyping, waiting => {
+    if (!waiting) return;
+    const hints = [`${botName.value}正在思考`, '让我想想', '我在认真看呢', '等我一下哦'];
+    const choices = hints.filter(hint => hint !== typingHint.value);
+    typingHint.value = choices[Math.floor(Math.random() * choices.length)];
+}, {immediate: true});
 
 const filteredConversations = computed(() => {
     const needle = query.value;
@@ -630,10 +639,9 @@ defineExpose({loadConversations, clearHistory, reset});
                                                 ? `tool-card-${turn.id}-${part.id}`
                                                 : `${replyCardId(turn.id)}-part-${partIndex}`" />
                                         <div v-if="isAwaitingPostToolReply(turn.id, turn.parts)"
-                                            class="assistant-step-pending" role="status" aria-label="正在根据工具结果生成回复">
-                                            <span class="typing-dot"></span>
-                                            <span class="typing-dot"></span>
-                                            <span class="typing-dot"></span>
+                                            class="assistant-step-pending" role="status">
+                                            <span>正在整理结果</span>
+                                            <span v-for="n in 3" :key="n" class="typing-dot" aria-hidden="true"></span>
                                         </div>
                                     </div>
                                     <MessageActions v-if="turn.answer" :bubble-id="replyCardId(turn.id)" label="回复操作"
@@ -652,13 +660,12 @@ defineExpose({loadConversations, clearHistory, reset});
 
                     <ChatNotice v-if="draftError" id="chat-draft-error" message="没能收到回复，消息已放回输入框"
                         :detail="draftError" @expand="scrollAfterRender(false)" />
-                    <div v-if="isTyping" id="chat-typing" class="assistant_message" role="status" aria-label="正在思考">
+                    <div v-if="isTyping" id="chat-typing" class="assistant_message" role="status">
                         <div class="assistant_bag">
                             <div class="assistant_avatar"><img :src="botAvatar" alt=""></div>
-                            <div class="assistant_card chat-typing-dots" aria-hidden="true">
-                                <span class="typing-dot"></span>
-                                <span class="typing-dot"></span>
-                                <span class="typing-dot"></span>
+                            <div class="assistant_card chat-typing-dots">
+                                <span>{{ typingHint }}</span>
+                                <span v-for="n in 3" :key="n" class="typing-dot" aria-hidden="true"></span>
                             </div>
                         </div>
                     </div>
@@ -674,7 +681,7 @@ defineExpose({loadConversations, clearHistory, reset});
                     </button>
                     <slot name="music" />
                     <ChatComposer :key="composerRevision" ref="composer" v-model="draft" :shortcut="shortcut"
-                        :locked="locked" :cancellable="cancellable" :quote="quote"
+                        :locked="locked" :cancellable="cancellable" :quote="quote" :quick-commands="quickCommands"
                         @send="sendMessage" @cancel="chatState.cancelSend?.()" @clear-quote="chatState.clearQuote?.()" />
                 </div>
             </div>

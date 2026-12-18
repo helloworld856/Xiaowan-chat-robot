@@ -172,6 +172,17 @@
     padding: 4px 10px;
     font-size: 13px;
 }
+#quick-commands {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    min-height: 32px;
+    margin-right: -3px;
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+}
 #save-preferences { display: block; margin: 12px 0 0 auto; }
 
 /* --- 模型编辑页：极简分段切换与对齐表单 --- */
@@ -317,6 +328,7 @@
 
 @media (max-width: 600px), (pointer: coarse) {
     #open-modify-btn, .provider-segment { min-height: 40px; }
+    #quick-commands { min-height: 44px; }
     .preference-row .settings-select { min-height: 44px; font-size: 16px; }
     .address-actions .ui-link { min-height: 36px; }
 }

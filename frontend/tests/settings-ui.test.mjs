@@ -5,7 +5,7 @@ import {compileModule, mountComponent, nextTick as tick} from './vue-harness.mjs
 
 const file = new URL('../src/components/SettingsDialog.vue', import.meta.url);
 const dialogs = compileModule(readFileSync(new URL('../src/ts/dialogs.ts', import.meta.url), 'utf8'));
-const defaults = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off'};
+const defaults = {send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off', quick_commands: true};
 
 function mount(api = {}, props = {}) {
     const preferences = {...defaults};
@@ -44,6 +44,38 @@ function saved(preferences = defaults, model = null) {
 
 const pending = () => Promise.withResolvers();
 
+test('quick commands start enabled for old preferences and only change after saving', async () => {
+    const legacy = {...defaults, theme: 'theme2'};
+    delete legacy.quick_commands;
+    let stored = legacy;
+    const {session, element, act, preferences} = mount({settingsAPI: async value => {
+        if (value) stored = {...value};
+        return saved(stored);
+    }});
+    await session.load();
+    await session.open();
+    await tick();
+    assert.equal(preferences.quick_commands, true);
+    const toggle = element('quick-commands');
+    assert.equal(toggle.props.role, 'switch');
+    assert.equal(toggle.props['aria-checked'], true);
+    act('quick-commands');
+    await tick();
+    assert.equal(toggle.props['aria-checked'], false);
+    assert.equal(preferences.quick_commands, true);
+    assert.equal(stored, legacy);
+    await act('preferences-form', 'submit');
+    assert.deepEqual(stored, {...legacy, quick_commands: false});
+    assert.equal(preferences.quick_commands, false);
+    await act('setting-container', 'cancel');
+    await session.open();
+    await tick();
+    assert.equal(toggle.props['aria-checked'], false);
+    act('quick-commands');
+    await act('preferences-form', 'submit');
+    assert.equal(preferences.quick_commands, true);
+});
+
 test('theme colours and background effects can be changed independently', async () => {
     let savedPreferences = {...defaults, theme: 'theme3', scene: 'stars'};
     const {session, act, element, select} = mount({settingsAPI: async value => {
@@ -79,7 +111,7 @@ test('the background picker only offers off and the six manual effects', () => {
 test('preference controls keep accessible names without making the whole row clickable', () => {
     const {element} = mount();
     for (const [id, text] of [['theme-select', '主题'], ['scene-select', '背景动效'],
-        ['chat-font-size', '聊天字号'], ['send-shortcut', '发送快捷键']]) {
+        ['chat-font-size', '聊天字号'], ['send-shortcut', '发送快捷键'], ['quick-commands', '快捷指令']]) {
         const control = element(id);
         assert.notEqual(control.parent.tag, 'label');
         assert.equal(element(control.props['aria-labelledby']).text, text);

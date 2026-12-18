@@ -22,10 +22,9 @@ class UserDirectoryStore:
         self.profiles = profiles
         self.paths = profiles.paths
         self.models = PersonalModelStore(self.paths, catalog)
-        initial = defaults or DefaultsConfig()
         self.preferences = FilePreferencesStore(
             self.paths, legacy_preferences,
-            Preferences(send_shortcut=initial.send_shortcut, theme=initial.theme, chat_font_size=initial.chat_font_size),
+            Preferences.model_validate(defaults or DefaultsConfig(), from_attributes=True),
         )
 
     def prepare_new(self, user: User) -> User:

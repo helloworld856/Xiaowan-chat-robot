@@ -33,6 +33,129 @@ test('Ctrl+Enter mode leaves ordinary Enter for newlines', () => {
     assert.equal(prefs.shouldSendMessage({...enter, ctrlKey: true, shiftKey: true}, 'ctrl_enter'), false);
 });
 
+function commandComposer(t, options = {}) {
+    const original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    const sent = [];
+    let draft = '';
+    const app = mountComponent(new URL('../src/components/ChatComposer.vue', import.meta.url), {
+        imports: {'../ts/preferences.ts': prefs},
+        props: {
+            locked: false, shortcut: 'enter', modelValue: '', ...options,
+            'onUpdate:modelValue': value => { draft = value; app.update({modelValue: value}); },
+            onSend: () => sent.push(draft),
+        },
+    });
+    t.after(() => {
+        app.unmount();
+        if (original === undefined) delete globalThis.ResizeObserver;
+        else globalThis.ResizeObserver = original;
+    });
+    const input = app.element('userInput');
+    input.dispatchEvent = event => app.act('userInput', event.type);
+    app.act('userInput', 'focus');
+    const key = (key, modifiers = {}) => app.act('userInput', 'keydown', {key, ...modifiers});
+    const type = async text => { app.input('userInput', text); await nextTick(); };
+    return {app, input, key, sent, type};
+}
+
+test('disabling quick commands hides suggestions and keeps slash text unchanged', async t => {
+    const {app, input, type, key, sent} = commandComposer(t);
+    await type('/歌');
+    assert.ok(input.props['aria-activedescendant']);
+    app.update({quickCommands: false});
+    await nextTick();
+    assert.doesNotMatch(input.props.placeholder, /指令/);
+    assert.equal(input.props['aria-activedescendant'], undefined);
+    await type('/');
+    assert.equal(app.element('chat-submit-btn').text.trim(), '发送');
+    key('Enter');
+    assert.deepEqual(sent, ['/']);
+    app.update({quickCommands: true});
+    await type('/歌');
+    key('Enter');
+    assert.deepEqual(sent, ['/', '/歌单']);
+});
+
+test('slash offers effects and common actions, arrows select a command and Enter sends the full command', async t => {
+    const {app, input, type, key, sent} = commandComposer(t);
+    await type('/');
+    for (const name of ['/烟花', '/撒花', '/流星雨', '/比心', '/歌单', '/工具', '/用量', '/设置']) {
+        assert.ok(app.element('inputArea').text.includes(name), 'missing ' + name);
+    }
+    key('ArrowDown');
+    await nextTick();
+    assert.match(app.element(input.props['aria-activedescendant']).text, /\/撒花/);
+    key('Enter');
+    await nextTick();
+    assert.deepEqual(sent, ['/撒花']);
+    assert.equal(input.props['aria-activedescendant'], undefined);
+});
+
+test('filtering resets the selection and tapping an option sends it immediately', async t => {
+    const {app, input, type, key, sent} = commandComposer(t);
+    await type('/');
+    key('ArrowUp');
+    await nextTick();
+    assert.match(app.element(input.props['aria-activedescendant']).text, /\/设置/);
+    await type('/流');
+    assert.doesNotMatch(app.element('inputArea').text, /\/烟花/);
+    const id = input.props['aria-activedescendant'];
+    assert.match(app.element(id).text, /\/流星雨/);
+    app.act(id);
+    await nextTick();
+    assert.deepEqual(sent, ['/流星雨']);
+});
+
+test('Escape and blur dismiss suggestions without losing the draft or intercepting normal messages', async t => {
+    const {app, input, type, key, sent} = commandComposer(t);
+    await type('/设');
+    assert.match(app.element('inputArea').text, /\/设置/);
+    app.act('chat-composer', 'keydown', {key: 'Escape'});
+    await nextTick();
+    assert.equal(input.value, '/设');
+    assert.equal(input.props['aria-activedescendant'], undefined);
+    await type('/工');
+    app.act('userInput', 'blur');
+    await nextTick();
+    assert.equal(input.props['aria-activedescendant'], undefined);
+    app.act('userInput', 'focus');
+    const messages = ['/usr/bin', '示例 /设置', '/烟花 帮我解释', '/歌单\n第二行'];
+    for (const text of messages) {
+        await type(text);
+        assert.equal(input.props['aria-activedescendant'], undefined);
+        key('Enter');
+    }
+    assert.deepEqual(sent, messages);
+});
+
+test('command selection respects IME, the send shortcut, quotes and the stop button', async t => {
+    const {app, input, type, key, sent} = commandComposer(t, {shortcut: 'ctrl_enter'});
+    await type('/');
+    app.act('userInput', 'compositionstart');
+    await type('/ge');
+    key('Enter', {ctrlKey: true});
+    assert.equal(input.props['aria-activedescendant'], undefined);
+    await type('/歌');
+    app.act('userInput', 'compositionend');
+    await nextTick();
+    key('Enter', {ctrlKey: true, keyCode: 229});
+    key('Enter', {shiftKey: true});
+    key('Enter');
+    assert.deepEqual(sent, []);
+    key('Enter', {ctrlKey: true});
+    assert.deepEqual(sent, ['/歌单']);
+    app.update({quote: {speaker: '小晚', text: 'hi'}});
+    await type('/歌');
+    assert.equal(input.props['aria-activedescendant'], undefined);
+    key('Enter', {ctrlKey: true});
+    assert.deepEqual(sent, ['/歌单', '/歌']);
+    app.update({quote: null, locked: true, cancellable: true});
+    await type('/');
+    assert.equal(input.props['aria-activedescendant'], undefined);
+    assert.equal(app.element('chat-submit-btn').text.trim(), '停止');
+});
+
 test('the composer keeps unfinished IME text in the input until it is committed', async () => {
     const originalResizeObserver = globalThis.ResizeObserver;
     globalThis.ResizeObserver = class { observe() {} disconnect() {} };

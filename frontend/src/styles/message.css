@@ -673,45 +673,38 @@
     overflow-wrap: anywhere;
 }
 
-/* 等待首个正文或工具块出现前的三个圆点 */
-.chat-typing-dots {
+/* 首次回复和工具续答共用等待动效 */
+.chat-typing-dots,
+.assistant-step-pending {
     display: inline-flex;
     flex-direction: row;
     align-items: center;
-    width: auto;
-    gap: 6px;
+    gap: 4px;
+    font-size: calc(var(--chat-font-size, 1rem) * 0.875);
+}
+
+.chat-typing-dots {
     min-height: 42px;
     padding: 0.55rem 0.95rem;
 }
 
-.chat-typing-dots .typing-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: currentColor;
-    animation: chatTyping 1.2s ease-in-out infinite;
-    flex: none;
-}
-
-.chat-typing-dots .typing-dot:nth-child(2),
-.assistant-step-pending .typing-dot:nth-child(2) { animation-delay: 0.15s; }
-.chat-typing-dots .typing-dot:nth-child(3),
-.assistant-step-pending .typing-dot:nth-child(3) { animation-delay: 0.3s; }
-
 .assistant-step-pending {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
     padding: 0.25rem 0.15rem 0.1rem;
+    font-size: 0.8125em;
 }
 
-.assistant-step-pending .typing-dot {
-    width: 5px;
-    height: 5px;
+.typing-dot {
+    flex: none;
+    width: 4px;
+    height: 4px;
     border-radius: 50%;
     background: currentColor;
     animation: chatTyping 1.2s ease-in-out infinite;
 }
+
+.typing-dot:nth-last-child(3) { margin-left: 0.25rem; }
+.typing-dot:nth-last-child(2) { animation-delay: 0.15s; }
+.typing-dot:last-child { animation-delay: 0.3s; }
 
 @keyframes chatTyping {
     0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
@@ -724,8 +717,7 @@
     .chat-empty-title,
     .chat-empty-subtitle,
     .chat-time-divider,
-    .chat-typing-dots .typing-dot,
-    .assistant-step-pending .typing-dot,
+    .typing-dot,
     .tool-status-badge.is-running .tool-status-dot,
     .user_message,
     .assistant_message,

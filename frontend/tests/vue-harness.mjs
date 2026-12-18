@@ -22,6 +22,10 @@ export function compileModule(source, imports = {}, file) {
         if (file && name.startsWith('./') && name.endsWith('.vue')) {
             return compileComponent(new URL(name, file), imports);
         }
+        if (file && name.startsWith('.') && name.endsWith('.ts')) {
+            const sourceFile = new URL(name, file);
+            return compileModule(readFileSync(sourceFile, 'utf8'), imports, sourceFile);
+        }
         if (!name.startsWith('.') && !name.startsWith('/')) return nodeRequire(name);
         assert.fail('missing module ' + name);
     }, exports);

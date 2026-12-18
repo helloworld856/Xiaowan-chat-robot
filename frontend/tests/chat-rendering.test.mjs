@@ -65,6 +65,40 @@ test('assistant replies render the persona avatar and name', async t => {
     assert.equal(avatar.children[0].props.src, persona.BOT_AVATAR);
 });
 
+test('the waiting bubble keeps one hint per request and varies it on the next request', async t => {
+    const {app, state} = mountHistory(t, {turns: ref([])});
+    state.isTyping.value = true;
+    await nextTick();
+    const hint = app.element('chat-typing').text.trim();
+    assert.ok(hint, 'the waiting bubble needs a visible text hint');
+    assert.equal(app.element('chat-typing').props.role, 'status');
+    state.draft.value = '下一条消息';
+    await nextTick();
+    assert.equal(app.element('chat-typing').text.trim(), hint);
+    state.isTyping.value = false;
+    await nextTick();
+    assert.ok(!app.element('chatBox').text.includes(hint));
+    state.isTyping.value = true;
+    await nextTick();
+    assert.notEqual(app.element('chat-typing').text.trim(), hint);
+});
+
+test('only a completed tool awaiting a follow-up shows a progress label', async t => {
+    const tool = {type: 'tool', id: 'time', name: 'get_current_time', args: {}, status: 'running', output: ''};
+    const {app, state} = mountHistory(t, {
+        turns: ref([{...turn(1), answer: '', parts: [tool]}]),
+        cancellable: ref(true),
+    });
+    const reply = app.element('chat-reply-1');
+    assert.doesNotMatch(reply.text, /整理/);
+    state.turns.value[0].parts[0].status = 'ok';
+    await nextTick();
+    assert.match(reply.text, /整理/);
+    state.turns.value[0].parts.push({type: 'text', text: '下午三点'});
+    await nextTick();
+    assert.doesNotMatch(reply.text, /整理/);
+});
+
 test('chat interruptions have a separate quiet notice, retaining only real content in the reply bubble', async t => {
     const detail = 'AI 处理失败，请稍后重试';
     const {app, state} = mountHistory(t, {

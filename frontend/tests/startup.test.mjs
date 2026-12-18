@@ -54,20 +54,23 @@ function startupHarness(t, loadPersona = async () => persona, savedPreferences =
     const component = (id, methods, render) => defineComponent({
         props: ['ready', 'profile', 'persona', 'displayName', 'shortcut'],
         emits: ['profile-change', 'preferences-change'],
-        setup(props, {emit, expose}) {
+        setup(props, {emit, expose, slots}) {
             expose(methods(emit));
-            return () => h('div', {id}, render?.(props));
+            return () => h('div', {id}, [render?.(props), slots.music?.()]);
         }
     });
     const empty = () => ({});
     const reset = () => ({reset() {}});
+    const panel = name => ({...reset(), open() { calls.push(name); }});
     const app = mountComponent(new URL('../src/App.vue', import.meta.url), {
         imports: {
             './components/AccountMenu.vue': {__esModule: true, default: component('test-menu', reset, props => props.displayName)},
-            './components/MusicCenter.vue': {__esModule: true, default: component('test-music', reset)},
-            './components/SceneLayer.vue': {__esModule: true, default: component('test-scene', empty)},
-            './components/ToolCenter.vue': {__esModule: true, default: component('test-tools', reset)},
-            './components/UsageCenter.vue': {__esModule: true, default: component('test-usage', reset)},
+            './components/MusicCenter.vue': {__esModule: true, default: component('test-music', () => panel('music'))},
+            './components/SceneLayer.vue': {__esModule: true, default: component('test-scene', () => ({
+                trigger(text) { return text === '/烟花' || text === '小晚，放烟花'; },
+            }))},
+            './components/ToolCenter.vue': {__esModule: true, default: component('test-tools', () => panel('tools'))},
+            './components/UsageCenter.vue': {__esModule: true, default: component('test-usage', () => panel('usage'))},
             './components/AppDialogs.vue': {__esModule: true, default: component('test-alerts', () => ({
                 reset() {},
                 showAlert() {},
@@ -89,7 +92,7 @@ function startupHarness(t, loadPersona = async () => persona, savedPreferences =
             }))},
             './components/SettingsDialog.vue': {__esModule: true, default: component('test-settings', emit => ({
                 async load() { calls.push('settings'); emit('preferences-change', savedPreferences); },
-                reset() {}
+                ...panel('settings'),
             }))},
             './composables/useSession.ts': {useSession(options) {
                 handlers = options;
@@ -116,6 +119,31 @@ function startupHarness(t, loadPersona = async () => persona, savedPreferences =
         logout() { user.value = null; generation++; handlers.onSignedOut(); }
     };
 }
+
+test('only exact panel commands open a dialog locally and effects still work', async t => {
+    const app = startupHarness(t);
+    await app.login();
+    await nextTick();
+    app.calls.length = 0;
+    const handle = app.element('test-chat').props['handle-command'];
+    for (const text of ['/歌单', '/工具', '/用量', '/设置', '/烟花']) assert.equal(handle(text), true, text);
+    for (const text of ['/设置 帮助', '/管理员', '/未知']) assert.equal(handle(text), false, text);
+    assert.deepEqual(app.calls, ['music', 'tools', 'usage', 'settings']);
+});
+
+test('an account can disable local slash commands without disabling spoken effects', async t => {
+    const app = startupHarness(t, undefined, {...preferences, quick_commands: false});
+    await app.login();
+    await nextTick();
+    const chat = app.element('test-chat').props;
+    assert.equal(chat['quick-commands'], false);
+    assert.equal(chat['handle-command']('/歌单'), false);
+    assert.equal(chat['handle-command']('/烟花'), false);
+    assert.equal(chat['handle-command']('小晚，放烟花'), true);
+    app.logout();
+    await nextTick();
+    assert.equal(app.element('test-chat').props['quick-commands'], true);
+});
 
 test('startup loads profile before persona and applies server preferences without browser storage', async t => {
     const app = startupHarness(t);

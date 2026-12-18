@@ -44,7 +44,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(Preferences(theme='theme4').theme, 'theme4')
         with self.assertRaises(ValidationError):
             Preferences(chat_font_size='unknown')
-        for invalid in ({'scene': 'auto'}, {'scene': 'unknown'}, {'scene_city': '南京'}, {'emotion_mode': 'off'}):
+        for invalid in ({'scene': 'auto'}, {'scene': 'unknown'}, {'scene_city': '南京'}, {'emotion_mode': 'off'},
+                        {'quick_commands': 'false'}):
             with self.subTest(invalid=invalid), self.assertRaises(ValidationError):
                 Preferences(**invalid)
 
@@ -73,7 +74,7 @@ class SettingsTests(unittest.TestCase):
         loaded = self.store.get()
         self.assertEqual(loaded.preferences.model_dump(),
                          {'send_shortcut': 'ctrl_enter', 'theme': 'theme0', 'chat_font_size': 'standard',
-                          'scene': 'off'})
+                          'scene': 'off', 'quick_commands': True})
         self.assertEqual(loaded.model.model_name, 'MyModel')
 
 

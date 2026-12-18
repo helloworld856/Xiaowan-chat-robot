@@ -7,7 +7,7 @@ import type {ModelOptions, ModelPriceHint, SavedSettings} from '../ts/api.ts';
 import {closeDialog, openDialog, resetDialog} from '../ts/dialogs.ts';
 import type {ConfirmOptions, FeedbackKind, ShowAlert} from '../ts/dialogs.ts';
 import type {ModelInfo} from '../ts/global_config.ts';
-import type {Preferences} from '../ts/preferences.ts';
+import {defaultPreferences, type Preferences} from '../ts/preferences.ts';
 
 const DEFAULT_TEMPERATURE = 0.3;
 const standardMaxTokenOptions = [1024, 2048, 4096, 8192, 16384, 32768] as const;
@@ -211,8 +211,8 @@ function showAddressHelp() {
 }
 
 function applySettings(saved: SavedSettings, requestedModelRevision: number) {
-    preferenceDraft.value = {...saved.preferences};
-    emit('preferences-change', {...saved.preferences});
+    preferenceDraft.value = {...defaultPreferences, ...saved.preferences};
+    emit('preferences-change', {...preferenceDraft.value});
     // 迟到的读取可更新偏好，但不能覆盖用户刚切换的模型。
     if (requestedModelRevision === modelRevision) {
         modelOptions.value = saved.model_options;
@@ -448,9 +448,7 @@ function reset() {
     modelOperation.value = null;
     merchant.value = 'deepseek';
     setProvider();
-    preferenceDraft.value = {
-        send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off',
-    };
+    preferenceDraft.value = {...defaultPreferences};
     preferencesDisabled.value = true;
     if (historyOperation.value === 'clearing') emit('clearing-history', false);
     historyOperation.value = 'idle';
@@ -550,6 +548,14 @@ defineExpose({open, load, reset});
                                 <option value="enter">Enter 发送</option>
                                 <option value="ctrl_enter">Ctrl+Enter 发送</option>
                             </select>
+                        </div>
+                        <div class="preference-row">
+                            <span id="quick-commands-label">快捷指令</span>
+                            <button id="quick-commands" type="button" role="switch" aria-labelledby="quick-commands-label"
+                                :aria-checked="preferenceDraft.quick_commands"
+                                @click="preferenceDraft.quick_commands = !preferenceDraft.quick_commands">
+                                <span class="ui-switch" aria-hidden="true"></span>
+                            </button>
                         </div>
                         <button type="submit" id="save-preferences" class="ui-button ui-primary">保存偏好</button>
                     </fieldset>

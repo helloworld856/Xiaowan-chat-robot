@@ -326,9 +326,83 @@ body {
 
 #inputArea {
     --composer-radius: 20px;
+    position: relative;
     display: flex;
     align-items: flex-end;
     gap: 0.5rem;
+}
+
+/* 快捷指令浮在输入栏上方，不改变消息区的滚动位置。 */
+.command-menu {
+    position: absolute;
+    z-index: 1;
+    inset-inline-start: 0;
+    bottom: calc(100% + 0.5rem);
+    display: flex;
+    flex-direction: column;
+    width: min(100%, 16rem);
+    max-height: min(65dvh, calc(100dvh - 8rem - var(--dock-bottom)));
+    padding: 0.25rem;
+    border: 1px solid var(--chat-border);
+    border-radius: 13px;
+    background: linear-gradient(var(--menu-bg), var(--menu-bg)), var(--setting-bg);
+    color: var(--menu-text);
+    box-shadow: var(--popover-shadow), var(--surface-highlight);
+    animation: dockBarFadeIn 0.16s var(--ease-apple);
+    user-select: none;
+}
+
+#inputArea:has(.is-expanded) .command-menu {
+    max-height: calc(58dvh - 5.25rem - var(--dock-bottom));
+}
+
+.command-heading {
+    padding: 0.25rem 0.55rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+#chat-commands {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+#chat-commands [role="option"] {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding-inline: 0.55rem;
+    min-height: 2rem;
+    border-radius: 8px;
+    font-size: 0.84375rem;
+    cursor: pointer;
+}
+
+#chat-commands [aria-selected="true"] {
+    background: color-mix(in srgb, var(--select-accent) 11%, transparent);
+}
+
+#chat-commands svg {
+    width: 1rem;
+    height: 1rem;
+    color: var(--select-accent);
+}
+
+.command-name { font-weight: 500; }
+.command-label { margin-left: auto; font-size: 0.75rem; color: var(--code-muted); }
+
+/* 触屏键盘挤占高度时，彩蛋和常用操作各占一列。筛选到单项后显示完整说明。 */
+@media (pointer: coarse) {
+    .command-menu { width: min(100%, 17rem); }
+    #chat-commands:has(> :nth-child(5)) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: repeat(4, auto);
+        grid-auto-flow: column;
+    }
+    #chat-commands:has(> :nth-child(5)) .command-label { display: none; }
 }
 
 #chat-composer {
@@ -460,6 +534,7 @@ body {
 
 @media (max-width: 600px), (pointer: coarse) {
     #chatBox { padding-inline: 12px; }
+    #chat-commands [role="option"] { min-height: 44px; }
     #userInput { height: 42px; padding-block: 9px; }
     #chat-input-toggle:not([hidden]) { height: 40px; width: 40px; margin-top: 1px; }
     .sendbtn { min-height: 44px; }
@@ -473,6 +548,7 @@ body {
     #loading .typing-circle,
     #comeToBottom,
     #comeToBottom.visible,
+    .command-menu,
     #chat-quote-bar,
     #chat-quote-clear,
     #chat-composer,

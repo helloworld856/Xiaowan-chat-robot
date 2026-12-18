@@ -106,11 +106,32 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(loaded.database.password.get_secret_value(), 'p//w')
         self.assertEqual(loaded.chat.queue_size, 19)
         self.assertEqual(loaded.auth.session_ttl_seconds, 28800)
+        self.assertTrue(loaded.defaults.quick_commands)
+        self.assertEqual(loaded.defaults.scene, 'off')
         self.assertIn('//', path.read_text(encoding='utf-8'))
         self.assertIn('"session_ttl_seconds": 28800', path.read_text(encoding='utf-8'))
         self.assertEqual(load_system_config(self.root), loaded)
         self.assertNotIn('p//w', path.read_text(encoding='utf-8'))
         self.assertIn("MYSQL_PASSWORD='p//w'", (self.root / '.env').read_text(encoding='utf-8'))
+
+    def test_new_account_defaults_cover_all_preferences(self):
+        from app.accounts.preferences import Preferences
+        from app.config.system_config import load_system_config, system_config_path
+        from app.utils.files import strip_json_line_comments
+
+        load_system_config(self.root, migrate=True)
+        path = system_config_path(self.root)
+        data = json.loads(strip_json_line_comments(path.read_text(encoding='utf-8')))
+        for name, value in Preferences().model_dump().items():
+            with self.subTest(preference=name):
+                self.assertEqual(data['defaults'][name], value)
+
+        data['defaults'].update(quick_commands=False, scene='rain')
+        path.write_text(json.dumps(data), encoding='utf-8')
+        defaults = load_system_config(self.root, migrate=True).defaults
+        self.assertFalse(defaults.quick_commands)
+        self.assertEqual(defaults.scene, 'rain')
+        self.assertEqual(load_system_config(self.root).defaults, defaults)
 
     def test_system_catalog_migrates_to_lists_and_backs_up_old_address_overrides(self):
         from app.config.system_config import SystemConfig, load_system_config

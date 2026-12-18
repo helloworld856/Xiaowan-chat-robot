@@ -2,24 +2,22 @@
 
 import json
 from pathlib import Path
-from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from app.accounts.paths import UserDataPaths
+from app.config.system_config import ChatFontSize, SceneChoice, SendShortcut, ThemeChoice
 from app.logger.account_logging import logger
 from app.utils.files import protect_file, read_text, replace_json
 
 
-ThemeChoice = Literal['theme0', 'theme1', 'theme2', 'theme3', 'theme4']
-
-
 class Preferences(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    send_shortcut: Literal['enter', 'ctrl_enter'] = 'enter'
+    send_shortcut: SendShortcut = 'enter'
     theme: ThemeChoice = 'theme0'
-    chat_font_size: Literal['small', 'standard', 'large'] = 'standard'
-    scene: Literal['off', 'dawn', 'day', 'sunset', 'stars', 'rain', 'snow'] = 'off'
+    chat_font_size: ChatFontSize = 'standard'
+    scene: SceneChoice = 'off'
+    quick_commands: StrictBool = True
 
 
 # 旧版 MySQL 表供缺少偏好文件的账号导入快捷键。

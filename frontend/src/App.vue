@@ -12,11 +12,12 @@ import SettingsDialog from './components/SettingsDialog.vue';
 import SceneLayer from './components/SceneLayer.vue';
 import {useMusicPlayer} from './composables/useMusicPlayer.ts';
 import {useSession} from './composables/useSession.ts';
+import {panelCommands} from './ts/account_menu.ts';
 import {AuthRequiredError, CancelledRequestError, getRequestGeneration, personaAPI} from './ts/api.ts';
 import type {ProfileInfo} from './ts/api.ts';
 import type {ConfirmOptions, FeedbackKind} from './ts/dialogs.ts';
 import type {PersonaInfo} from './ts/global_config.ts';
-import type {Preferences} from './ts/preferences.ts';
+import {defaultPreferences, type Preferences} from './ts/preferences.ts';
 
 const menu = ref<InstanceType<typeof AccountMenu> | null>(null);
 const musicCenter = ref<InstanceType<typeof MusicCenter> | null>(null);
@@ -28,9 +29,6 @@ const chat = ref<InstanceType<typeof ChatWorkspace> | null>(null);
 const settings = ref<InstanceType<typeof SettingsDialog> | null>(null);
 const profileDialog = ref<InstanceType<typeof ProfileDialog> | null>(null);
 const sceneLayer = ref<InstanceType<typeof SceneLayer> | null>(null);
-const defaultPreferences: Preferences = {
-    send_shortcut: 'enter', theme: 'theme0', chat_font_size: 'standard', scene: 'off',
-};
 const preferences = ref<Preferences>({...defaultPreferences});
 const profile = ref<ProfileInfo | null>(null);
 const persona = ref<PersonaInfo | null>(null);
@@ -44,6 +42,21 @@ const {user, starting, sessionHidden, busy: sessionBusy, loggingOut} = session;
 const isAdmin = computed(() => user.value?.role === 'admin');
 const loading = computed(() => starting.value || (user.value !== null && !ready.value));
 
+const openPanel = {
+    music: () => musicCenter.value?.open(),
+    tools: () => toolCenter.value?.open(),
+    usage: () => usageCenter.value?.open('usage'),
+    settings: () => settings.value?.open(),
+};
+
+function handleCommand(text: string) {
+    if (!preferences.value.quick_commands && text.startsWith('/')) return false;
+    const panel = panelCommands.find(entry => entry.command === text);
+    if (!panel) return sceneLayer.value?.trigger(text) ?? false;
+    openPanel[panel.key]();
+    return true;
+}
+
 function showAlert(message: string, kind?: FeedbackKind) {
     dialogs.value?.showAlert(message, kind);
 }
@@ -53,7 +66,7 @@ function confirmAction(options: ConfirmOptions) {
 }
 
 function applyPreferences(saved: Preferences) {
-    preferences.value = {...saved};
+    preferences.value = {...defaultPreferences, ...saved};
     document.documentElement.className = saved.theme;
 }
 
@@ -124,7 +137,7 @@ function resetAccount() {
         :hidden="!user || sessionHidden" :inert="!ready || sessionHidden || !user">
         <SceneLayer v-if="ready && user && !sessionHidden" ref="sceneLayer" :scene="preferences.scene" />
         <ChatWorkspace ref="chat" :ready="ready" :shortcut="preferences.send_shortcut" :profile="profile"
-            :handle-command="text => sceneLayer?.trigger(text) ?? false"
+            :quick-commands="preferences.quick_commands" :handle-command="handleCommand"
             :persona="persona" :clearing-history="clearingHistory" :show-alert="showAlert"
             :confirm-action="confirmAction" @busy-change="chatBusy = $event">
             <template #music>
@@ -134,8 +147,8 @@ function resetAccount() {
         <ToolCenter ref="toolCenter" :show-alert="showAlert" />
         <UsageCenter ref="usageCenter" :is-admin="isAdmin" :show-alert="showAlert" :confirm-action="confirmAction" />
         <AccountMenu ref="menu" :is-admin="isAdmin" :display-name="profile?.nickname ?? user?.username ?? ''" :logout-busy="sessionBusy" :logging-out="loggingOut"
-            @music="musicCenter?.open()" @tools="toolCenter?.open()" @usage="usageCenter?.open('usage')" @admin="usageCenter?.open('admin')"
-            @profile="profileDialog?.open()" @settings="settings?.open()" @logout="session.logout()" />
+            @music="openPanel.music" @tools="openPanel.tools" @usage="openPanel.usage" @admin="usageCenter?.open('admin')"
+            @profile="profileDialog?.open()" @settings="openPanel.settings" @logout="session.logout()" />
         <ProfileDialog ref="profileDialog" :is-admin="isAdmin" :show-alert="showAlert" :confirm-action="confirmAction"
             @profile-change="profile = $event" @close="user && menu?.focus()" />
         <SettingsDialog ref="settings" :is-admin="isAdmin" :preferences="preferences" :chat-busy="chatBusy"

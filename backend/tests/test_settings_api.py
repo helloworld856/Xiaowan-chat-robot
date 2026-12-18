@@ -219,7 +219,7 @@ class SettingsAPITests(unittest.TestCase):
         self.assertEqual(self.current_agents(), self.new_agents)
         self.assertEqual(self.agent_calls.call_args.args[2], self.config['model_name'])
         self.assertEqual(self.agent_calls.call_args.kwargs['base_url'], 'https://example.com/v1')
-        settings.save_settings(Preferences(send_shortcut='ctrl_enter'), self.request_for(1))
+        settings.save_settings(Preferences(send_shortcut='ctrl_enter', quick_commands=False), self.request_for(1))
         settings_a = settings.get_settings(self.request_for(1))
         settings_b = settings.get_settings(self.request_for(2))
         self.assertTrue(settings_a.model_ready)
@@ -227,6 +227,8 @@ class SettingsAPITests(unittest.TestCase):
         self.assertIsNone(settings_b.model)
         self.assertEqual(settings_a.preferences.send_shortcut, 'ctrl_enter')
         self.assertEqual(settings_b.preferences.send_shortcut, 'enter')
+        self.assertFalse(settings_a.preferences.quick_commands)
+        self.assertTrue(settings_b.preferences.quick_commands)
         self.assertEqual(settings_a.model_options.providers['deepseek'].saved_address,
                          'https://example.com/v1')
         self.assertIsNone(settings_b.model_options.providers['deepseek'].saved_address)

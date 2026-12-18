@@ -32,6 +32,8 @@
     border-bottom: 1px solid var(--code-border);
 }
 .dialog-header h2 { flex: 1; overflow-wrap: anywhere; letter-spacing: -0.015em; }
+/* 打开弹窗时焦点落在标题上，Tab 移入可操作控件后再显示焦点框。 */
+.dialog-header h2[tabindex="-1"]:focus { outline: none; }
 .dialog-header h2, .confirm-dialog h2 { font-size: 16px; line-height: 1.4; font-weight: 600; }
 .dialog-icon {
     flex: none;
@@ -94,6 +96,39 @@
 .ui-danger:enabled:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .ui-destructive { --action-bg: var(--destructive-bg); --action-hover: var(--destructive-hover); }
 .app-dialog :is(button, input, select):disabled, .login-card button:disabled { opacity: .52; cursor: default; }
+
+/* 偏好与工具管理共用的开关 */
+.ui-switch {
+    display: block;
+    width: 38px;
+    height: 22px;
+    border-radius: 999px;
+    padding: 2px;
+    background: color-mix(in srgb, var(--code-muted) 42%, transparent);
+}
+.ui-switch::before {
+    content: '';
+    display: block;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 1px 1px rgba(0, 0, 0, 0.1);
+}
+html.theme0 [aria-checked="false"] .ui-switch { background: rgba(120, 120, 128, 0.28); }
+[aria-checked="true"] .ui-switch { background: var(--action-bg); }
+[aria-checked="true"] .ui-switch::before { transform: translateX(16px); }
+:enabled:active .ui-switch::before { width: 21px; }
+[aria-checked="true"]:enabled:active .ui-switch::before { transform: translateX(13px); }
+@media (prefers-reduced-motion: no-preference) {
+    .ui-switch { transition: background 0.18s var(--ease-apple); }
+    .ui-switch::before { transition: transform .22s var(--ease-spring), width .14s var(--ease-apple); }
+}
+@media (forced-colors: active) {
+    .ui-switch { forced-color-adjust: none; background: ButtonText; }
+    .ui-switch::before { background: ButtonFace; }
+    [aria-checked="true"] .ui-switch { background: Highlight; }
+}
 
 .feedback-icon, .inline-notice { --tone: var(--select-accent); }
 :is(.feedback-icon, .inline-notice)[data-kind="success"] { --tone: var(--success); }

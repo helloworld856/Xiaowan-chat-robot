@@ -83,7 +83,7 @@ defineExpose({open, reset});
 <template>
     <dialog id="tool-center" ref="dialog" class="app-dialog" aria-labelledby="tools-title" :aria-busy="loading || saving"
         @cancel.prevent="!saving && reset()">
-        <DialogHeader title-id="tools-title" title="工具管理中心" close-id="tools-close" :disabled="saving" @close="reset"/>
+        <DialogHeader title-id="tools-title" title="工具管理中心" close-id="tools-close" :disabled="saving" autofocus @close="reset"/>
         <form id="tool-form" @submit.prevent="save">
             <div class="tools-body">
                 <p v-if="loading" role="status" class="tools-status">正在读取工具设置…</p>
@@ -103,7 +103,7 @@ defineExpose({open, reset});
                             <strong>{{ item.title }}</strong>
                             <small :id="'tool-description-' + item.name">{{ item.description }}</small>
                         </span>
-                        <span class="tools-switch" aria-hidden="true"></span>
+                        <span class="ui-switch" aria-hidden="true"></span>
                     </button>
                 </template>
             </div>

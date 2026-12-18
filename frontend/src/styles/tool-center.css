@@ -34,44 +34,13 @@ p.tools-status, .tools-summary { color: var(--code-muted); font-size: 12.5px; li
 .tools-item[aria-checked="true"] svg { color: var(--select-accent); }
 .tools-item strong { font-weight: 600; font-size: 13.5px; }
 .tools-item small { display: block; margin-top: 1px; color: var(--code-muted); font-size: 12px; line-height: 1.45; }
-.tools-switch {
-    display: block;
-    width: 38px;
-    height: 22px;
-    border-radius: 999px;
-    padding: 2px;
-    background: color-mix(in srgb, var(--code-muted) 42%, transparent);
-    transition: background 0.18s var(--ease-apple);
-}
-.tools-switch::before {
-    content: '';
-    display: block;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 1px 1px rgba(0, 0, 0, 0.1);
-}
-html.theme0 [aria-checked="false"] .tools-switch { background: rgba(120, 120, 128, 0.28); }
-[aria-checked="true"] .tools-switch { background: var(--action-bg); }
-[aria-checked="true"] .tools-switch::before { transform: translateX(16px); }
-.tools-item:enabled:active .tools-switch::before { width: 21px; }
-.tools-item[aria-checked="true"]:enabled:active .tools-switch::before { transform: translateX(13px); }
 .tools-error { margin: 8px var(--dialog-padding); max-height: 30dvh; overflow: auto; }
-@media (prefers-reduced-motion: no-preference) {
-    .tools-switch::before { transition: transform .22s var(--ease-spring), width .14s var(--ease-apple); }
-}
 @media (prefers-reduced-motion: reduce) {
-    .tools-item, .tools-item svg, .tools-switch { transition: none; }
+    .tools-item, .tools-item svg { transition: none; }
 }
 @media (max-width: 600px), (pointer: coarse) {
     #tools-toggle-all { min-height: 36px; }
 }
 @media (max-width: 480px) {
     .tools-item { gap: 10px; }
-}
-@media (forced-colors: active) {
-    .tools-switch { forced-color-adjust: none; background: ButtonText; }
-    .tools-switch::before { background: ButtonFace; }
-    [aria-checked="true"] .tools-switch { background: Highlight; }
 }

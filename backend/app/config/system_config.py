@@ -77,6 +77,10 @@ class AuthConfig(_ConfigSection):
 
 
 AvatarId = Literal['cat', 'fox', 'rabbit', 'bear', 'penguin', 'frog']
+ChatFontSize = Literal['small', 'standard', 'large']
+SendShortcut = Literal['enter', 'ctrl_enter']
+ThemeChoice = Literal['theme0', 'theme1', 'theme2', 'theme3', 'theme4']
+SceneChoice = Literal['off', 'dawn', 'day', 'sunset', 'stars', 'rain', 'snow']
 
 
 class ProfileConfig(_ConfigSection):
@@ -84,13 +88,18 @@ class ProfileConfig(_ConfigSection):
 
 
 class DefaultsConfig(_ConfigSection):
-    chat_font_size: Literal['small', 'standard', 'large'] = Field(
+    chat_font_size: ChatFontSize = Field(
         default='standard', description='新账号聊天字号。可选 small、standard 或 large。',
     )
-    send_shortcut: Literal['enter', 'ctrl_enter'] = Field(default='enter', description='新账号发送快捷键。可选 enter 或 ctrl_enter。')
-    theme: Literal['theme0', 'theme1', 'theme2', 'theme3', 'theme4'] = Field(
+    send_shortcut: SendShortcut = Field(default='enter', description='新账号发送快捷键。可选 enter 或 ctrl_enter。')
+    quick_commands: bool = Field(default=True, description='新账号是否默认开启快捷指令菜单和 / 指令。')
+    theme: ThemeChoice = Field(
         default='theme0',
         description='新账号主题。theme0 朗朗白日，theme1 海阔天空，theme2 夏日海岸，theme3 樱雨绵绵，theme4 晚风夜色。',
+    )
+    scene: SceneChoice = Field(
+        default='off',
+        description='新账号背景动效。off 关闭，dawn 花瓣，day 浮光，sunset 流萤，stars 星光，rain 细雨，snow 飘雪。',
     )
     avatar_id: AvatarId = Field(default='cat', description='新账号头像。可选 cat、fox、rabbit、bear、penguin、frog。')
 
